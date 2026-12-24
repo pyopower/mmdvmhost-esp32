@@ -2,7 +2,11 @@
 
 Radio digital de red en una placa ESP32-S3 de pocos euros, manejada desde el navegador del móvil. Sin ordenador, sin Raspberry Pi y sin instalar ninguna aplicación.
 
-*English: a digital voice network radio (DMR, YSF, M17) running on a small ESP32-S3 board and used from your phone's browser. For licensed radio amateurs only. The interface is in Spanish for now.*
+**[Instálalo desde el navegador](https://pyopower.github.io/mmdvmhost-esp32/)**: conectas la placa por USB, rellenas tus datos y listo.
+
+*English: a digital voice network radio (DMR, YSF, M17) on a tiny ESP32-S3 board, used from your phone's browser. [Install it from your browser](https://pyopower.github.io/mmdvmhost-esp32/). The installer and the board's pages are available in English. For licensed radio amateurs only.*
+
+![Placa ESP32-S3 Super Mini junto a una moneda de 1 euro, dibujo a escala](img/tamano.svg)
 
 > **Aviso**
 > - **Solo para radioaficionados con licencia e indicativo legal.** Usa siempre tu propio indicativo y tu propio DMR ID, y respeta las normas de tu país y de cada red. Cada usuario es responsable de lo que transmite.
@@ -13,7 +17,8 @@ Radio digital de red en una placa ESP32-S3 de pocos euros, manejada desde el nav
 
 - Escuchar y hablar desde el navegador en **DMR** (ADN Systems, BrandMeister, TGIF), **YSF** y **M17**.
 - Buscador único de TG y reflectores, canales guardados y últimos escuchados.
-- Asistente de primer arranque desde el móvil, y actualización por WiFi.
+- Páginas en español e inglés.
+- Instalador web, asistente de primer arranque desde el móvil y actualización por WiFi.
 - MMDVMHost multimodo dentro de la placa, para conectar un módem (ver más abajo).
 
 ## Estado
@@ -29,21 +34,23 @@ Radio digital de red en una placa ESP32-S3 de pocos euros, manejada desde el nav
 
 ## Qué necesitas
 
-Una placa **ESP32-S3 con al menos 4 MB de flash y 2 MB de PSRAM (quad)**. Se desarrolla con una ESP32-S3 Super Mini. Las placas con PSRAM octal (8 MB) necesitan cambiar `CONFIG_SPIRAM_MODE_QUAD` por `CONFIG_SPIRAM_MODE_OCT` y compilar.
+Una placa **ESP32-S3 con al menos 4 MB de flash y 2 MB de PSRAM (quad)**. Se desarrolla con una ESP32-S3 Super Mini (chip ESP32-S3FH4R2), por ejemplo [esta de AliExpress](https://www.aliexpress.com/item/1005006835920531.html). Es solo un ejemplo: no tenemos relación con el vendedor, y conviene comprobar que la variante elegida sea la S3. Las placas con PSRAM octal (8 MB) necesitan cambiar `CONFIG_SPIRAM_MODE_QUAD` por `CONFIG_SPIRAM_MODE_OCT` y compilar.
 
 ## Instalar
 
-1. Descarga `mmdvmhost-esp32-completo.bin` de la sección Releases.
-2. Conecta la placa por USB. Si no aparece, mantén pulsado BOOT mientras la enchufas.
-3. Grábala con [esptool](https://github.com/espressif/esptool). **Borra todo lo que hubiera en la placa:**
+**Desde el navegador (recomendado).** Con Chrome o Edge en un ordenador, abre el [instalador](https://pyopower.github.io/mmdvmhost-esp32/), conecta la placa por USB y rellena indicativo, DMR ID, contraseñas de las redes y WiFi. Graba la placa, la configura y te dice qué dirección abrir. Tus datos van a la placa por el cable, no a internet. También sirve para actualizar sin perder los ajustes.
 
-   ```
-   pip install esptool
-   esptool --chip esp32s3 erase-flash
-   esptool --chip esp32s3 write-flash 0x0 mmdvmhost-esp32-completo.bin
-   ```
-4. Con el móvil, entra en la WiFi abierta `MMDVM-XXXX`. Se abre el asistente; si no, ve a `http://192.168.4.1`.
-5. Al terminar, vuelve a tu WiFi y abre la dirección que te ha mostrado, o `http://mmdvm.local`.
+**A mano.** Descarga `mmdvmhost-esp32-completo.bin` de Releases y grábalo con [esptool](https://github.com/espressif/esptool). **Borra todo lo que hubiera en la placa:**
+
+```
+pip install esptool
+esptool --chip esp32s3 erase-flash
+esptool --chip esp32s3 write-flash 0x0 mmdvmhost-esp32-completo.bin
+```
+
+Después, con el móvil, entra en la WiFi abierta `MMDVM-XXXX`. Se abre el asistente; si no, ve a `http://192.168.4.1`. Al terminar, vuelve a tu WiFi y abre la dirección que te ha mostrado, o `http://mmdvm.local`.
+
+Si la placa no aparece, mantén pulsado BOOT mientras la enchufas.
 
 **Para hablar** hay que entrar por `https://`. El navegador avisará de que el sitio no es seguro porque el certificado lo crea la propia placa: es normal, acéptalo.
 
@@ -102,6 +109,7 @@ La parte de voz del navegador ya viene compilada. Para rehacerla: `web/compilar.
 - **Jonathan Naylor, G4KLX**, y colaboradores: [MMDVMHost](https://github.com/g4klx/MMDVMHost). Cada fichero conserva sus autores.
 - **arancormonk** y los autores de mbelib: [mbelib-neo](https://github.com/arancormonk/mbelib-neo).
 - **David Rowe** y colaboradores: [Codec 2](https://github.com/drowe67/codec2).
+- **Espressif**: [esptool-js](https://github.com/espressif/esptool-js) (Apache 2.0), con el que graba el instalador.
 - **C31AG**: adaptación a ESP32, radio web y asistente.
 
 ## Licencia

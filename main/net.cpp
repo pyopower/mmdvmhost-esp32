@@ -1,5 +1,8 @@
 // WiFi: se conecta a la red guardada y mantiene su propia WiFi mientras haga falta.
 #include "net.h"
+#include "listen.h"
+#include "esp_app_desc.h"
+#include "hal/usb_serial_jtag_ll.h"
 #include "cJSON.h"
 #include "esp_event.h"
 #include "esp_attr.h"
@@ -20,6 +23,7 @@
 #include "nvs.h"
 #include <atomic>
 #include <cstring>
+extern const char i18_a[] asm("_binary_i18n_js_gz_start"), i18_b[] asm("_binary_i18n_js_gz_end");
 extern const char wiz_a[] asm("_binary_asistente_html_start"), wiz_b[] asm("_binary_asistente_html_end");
 extern const char cfg_a[] asm("_binary_config_html_start"), cfg_b[] asm("_binary_config_html_end");
 static char s_key[64], s_call[12], s_ssid[33], s_pass[65];
@@ -72,6 +76,7 @@ static void onEvent(void*, esp_event_base_t b, int32_t id, void* d) {
 	else if (b == WIFI_EVENT && id == WIFI_EVENT_AP_START) s_clients = 0;
 }
 static void setAp(bool on) { if (on == s_ap) return; s_ap = on; esp_wifi_set_mode(on ? WIFI_MODE_APSTA : WIFI_MODE_STA); if (on) { wifi_config_t w = apConfig(); esp_wifi_set_config(WIFI_IF_AP, &w); } printf("### WiFi propia %s\n", on ? "encendida" : "apagada"); }
+static void cableTask(void*);
 static void netTask(void*) {
 	gpio_config_t g = {}; g.pin_bit_mask = 1; g.mode = GPIO_MODE_INPUT; g.pull_up_en = GPIO_PULLUP_ENABLE; gpio_config(&g); int held = 0;
 	for (;;) {
@@ -102,6 +107,7 @@ void netStart() {
 	if (s_own) printf("### WiFi %s clave %s http://192.168.4.1/config\n", w.ap.ssid, s_key); else { printf("### WiFi %s abierta: asistente en http://192.168.4.1/\n", w.ap.ssid); xTaskCreatePinnedToCore(dnsTask, "dns", 3072, nullptr, 3, nullptr, 0); }
 	mdns_init(); mdns_hostname_set("mmdvm"); mdns_service_add(nullptr, "_http", "_tcp", 80, nullptr, 0);
 	esp_sntp_config_t s = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org"); esp_netif_sntp_init(&s);
+	xTaskCreatePinnedToCore(cableTask, "cable", 6144, nullptr, 2, nullptr, 0);
 	connectSta(); xTaskCreatePinnedToCore(netTask, "net", 4096, nullptr, 4, nullptr, 0);
 }
 bool netAuth(httpd_req_t* r) {
@@ -130,20 +136,56 @@ static esp_err_t scan(httpd_req_t* r) {
 	if (e == ESP_OK) { uint16_t n = 20; s_nl = 0; wifi_ap_record_t* a = (wifi_ap_record_t*)calloc(n, sizeof *a); if (a && esp_wifi_scan_get_ap_records(&n, a) == ESP_OK) for (int i = 0; i < n; i++) { if (!a[i].ssid[0]) continue; bool dup = false; for (int k = 0; k < i; k++) dup |= !strcmp((char*)a[k].ssid, (char*)a[i].ssid); if (dup) continue; strlcpy(s_lst[s_nl].ssid, (char*)a[i].ssid, 33); s_lst[s_nl++].ch = a[i].primary; cJSON* o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "ssid", (char*)a[i].ssid); cJSON_AddNumberToObject(o, "rssi", a[i].rssi); cJSON_AddBoolToObject(o, "open", a[i].authmode == WIFI_AUTH_OPEN); cJSON_AddItemToArray(j, o); } free(a); esp_wifi_clear_ap_list(); }
 	s_scan = false; s_try = secs(); return sendJson(r, j);
 }
+// Devuelven nullptr si va bien, o el motivo.
+static const char* wifiSave(const char* s, const char* p) {
+	char own[2][65] = {}; if (s_test && s && (!p || !*p)) {      // en el modo de prueba, sin clave = la WiFi que ya tenia la placa
+		nvs_handle_t h; size_t a = 33, c = 65; if (nvs_open("hs", NVS_READONLY, &h) == ESP_OK) { if (nvs_get_str(h, "ssid", own[0], &a) == ESP_OK && !strcmp(own[0], s) && nvs_get_str(h, "pass", own[1], &c) == ESP_OK) p = own[1]; nvs_close(h); } }
+	size_t ls = s ? strlen(s) : 0, lp = p ? strlen(p) : 0; if (ls < 1 || ls > 32) return "Falta el nombre de la WiFi"; if (lp && (lp < 8 || lp > 63)) return "La clave de la WiFi debe tener entre 8 y 63 caracteres";
+	xSemaphoreTake(s_m, portMAX_DELAY); strcpy(s_ssid, s); strcpy(s_pass, p ? p : ""); xSemaphoreGive(s_m);
+	nvs_handle_t h; esp_err_t e = nvs_open(netNs(), NVS_READWRITE, &h); if (e == ESP_OK) { e = nvs_set_str(h, "ssid", s); if (e == ESP_OK) e = nvs_set_str(h, "pass", p ? p : ""); if (e == ESP_OK) e = nvs_commit(h); nvs_close(h); }
+	strlcpy(s_seen, s, sizeof s_seen); s_seenCh = 0; for (int i = 0; i < s_nl; i++) if (!strcmp(s_lst[i].ssid, s)) { s_seenCh = s_lst[i].ch; break; }
+	return e == ESP_OK ? nullptr : "No se pudo guardar; prueba otra vez";
+}
+static void wifiGo() { s_reason = 0; esp_wifi_disconnect(); vTaskDelay(pdMS_TO_TICKS(200)); connectSta(); }
+static char s_lang[3];      // idioma de las paginas: es, en o vacio (el del navegador)
+static bool langSave(const char* l) { if (!l || (strcmp(l, "es") && strcmp(l, "en"))) return false; nvs_handle_t h; esp_err_t e = nvs_open(netNs(), NVS_READWRITE, &h); if (e == ESP_OK) { e = nvs_set_str(h, "lang", l); if (e == ESP_OK) e = nvs_commit(h); nvs_close(h); } if (e == ESP_OK) strlcpy(s_lang, l, sizeof s_lang); return e == ESP_OK; }
+static void langLoad() { nvs_handle_t h; size_t l = sizeof s_lang; if (nvs_open(netNs(), NVS_READONLY, &h) == ESP_OK) { if (nvs_get_str(h, "lang", s_lang, &l) != ESP_OK) s_lang[0] = 0; nvs_close(h); } }
+static esp_err_t langGet(httpd_req_t* r) { char b[40]; int n = snprintf(b, sizeof b, "globalThis.LANG0=\"%s\";", s_lang); httpd_resp_set_type(r, "text/javascript"); httpd_resp_set_hdr(r, "Cache-Control", "no-store"); return httpd_resp_send(r, b, n); }
+static esp_err_t langSet(httpd_req_t* r) { if (!netAuth(r)) return ESP_OK; char b[4] = {}; if (r->content_len != 2 || httpd_req_recv(r, b, 2) != 2 || !langSave(b)) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Datos no validos"); return httpd_resp_sendstr(r, "ok"); }
+static esp_err_t i18n(httpd_req_t* r) { httpd_resp_set_type(r, "text/javascript; charset=utf-8"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); httpd_resp_set_hdr(r, "Cache-Control", "no-cache"); return httpd_resp_send(r, i18_a, i18_b - i18_a); }
+static const char* ownSave(const char* k, const char* c) {
+	bool ok = k && c && strlen(k) >= 8 && strlen(k) <= 63 && strlen(c) >= 3 && strlen(c) <= 8;
+	if (ok) { for (const char* p = k; *p; p++) ok = ok && *p > 32 && *p < 127; for (const char* p = c; *p; p++) ok = ok && ((*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9')); } if (!ok) return "Clave o indicativo no validos";
+	nvs_handle_t h; esp_err_t e = nvs_open(netNs(), NVS_READWRITE, &h); if (e == ESP_OK) { e = nvs_set_str(h, "appw", k); if (e == ESP_OK) e = nvs_set_str(h, "call", c); if (e == ESP_OK) e = nvs_set_u8(h, "own", 1); if (e == ESP_OK) e = nvs_commit(h); nvs_close(h); }
+	if (e != ESP_OK) return "No se pudo guardar; prueba otra vez"; strlcpy(s_key, k, sizeof s_key); strlcpy(s_call, c, sizeof s_call); s_own = true; return nullptr;
+}
+// Alta por el cable USB, desde el instalador web. "MMDVM?" pregunta como esta; "MMDVM!{json}" la configura, solo si es nueva o se sabe su clave.
+static void cableSay(cJSON* j) { char* t = cJSON_PrintUnformatted(j); cJSON_Delete(j); if (t) printf("\n@@%s\n", t); cJSON_free(t); fflush(stdout); }
+static void cableLine(char* b) {
+	cJSON* o = cJSON_CreateObject();
+	if (!strcmp(b, "MMDVM?")) {
+		char ip[16] = ""; if (s_up) { esp_ip4_addr_t a = { s_ip }; snprintf(ip, sizeof ip, IPSTR, IP2STR(&a)); }
+		cJSON_AddStringToObject(o, "mmdvm", esp_app_get_description()->version); cJSON_AddBoolToObject(o, "own", s_own); cJSON_AddBoolToObject(o, "up", s_up); cJSON_AddStringToObject(o, "ip", ip); cJSON_AddNumberToObject(o, "reason", s_reason); return cableSay(o);
+	}
+	if (strncmp(b, "MMDVM!", 6)) return cJSON_Delete(o);
+	cJSON* j = cJSON_Parse(b + 6); auto str = [&](const char* k) { return cJSON_GetStringValue(cJSON_GetObjectItem(j, k)); }; const char* k = str("key"); const char* no = !j ? "Datos no validos" : s_own && (!k || strcmp(k, s_key)) ? "Esta placa ya tiene clave: pon la suya o borrala entera" : ownSave(k, str("call"));
+	const cJSON* a = cJSON_GetObjectItem(j, "nets"); for (int i = 0; !no && i < cJSON_GetArraySize(a); i++) if (!listenSet(cJSON_GetArrayItem(a, i), i)) no = "Una de las redes no es valida";
+	if (!no) langSave(str("lang"));
+	if (!no) no = wifiSave(str("ssid"), str("pass")); cJSON_Delete(j); if (no) cJSON_AddStringToObject(o, "error", no); else cJSON_AddTrueToObject(o, "ok"); cableSay(o); if (!no) wifiGo();
+}
+static void cableTask(void*) {
+	langLoad(); vTaskDelay(pdMS_TO_TICKS(3000));      // que haya arrancado todo lo demas
+	const size_t N = 2048; char* b = (char*)heap_caps_malloc(N, MALLOC_CAP_SPIRAM); size_t n = 0; bool skip = false;
+	for (;;) { uint8_t t[64]; int k = usb_serial_jtag_ll_read_rxfifo(t, sizeof t); if (k <= 0) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }
+		for (int i = 0; b && i < k; i++) { if (t[i] == '\n' || t[i] == '\r') { b[n] = 0; if (n && !skip) cableLine(b); memset(b, 0, n); n = 0; skip = false; } else if (n < N - 1) b[n++] = t[i]; else skip = true; } }
+}
 static esp_err_t wifiSet(httpd_req_t* r) {
 	if (!netAuth(r)) return ESP_OK;
 	char b[384]; int n = 0; if (r->content_len >= sizeof b) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Demasiado largo");
 	while (n < (int)r->content_len) { int k = httpd_req_recv(r, b + n, r->content_len - n); if (k <= 0) return ESP_FAIL; n += k; } b[n] = 0;
 	cJSON* j = cJSON_Parse(b); const char* s = cJSON_GetStringValue(cJSON_GetObjectItem(j, "ssid")); const char* p = cJSON_GetStringValue(cJSON_GetObjectItem(j, "pass"));
-	char own[2][65] = {}; if (s_test && s && (!p || !*p)) {      // en el modo de prueba, sin clave = la WiFi que ya tenia la placa
-		nvs_handle_t h; size_t a = 33, c = 65; if (nvs_open("hs", NVS_READONLY, &h) == ESP_OK) { if (nvs_get_str(h, "ssid", own[0], &a) == ESP_OK && !strcmp(own[0], s) && nvs_get_str(h, "pass", own[1], &c) == ESP_OK) p = own[1]; nvs_close(h); } }
-	size_t ls = s ? strlen(s) : 0, lp = p ? strlen(p) : 0;
-	if (ls < 1 || ls > 32 || (lp && (lp < 8 || lp > 63))) { cJSON_Delete(j); return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "La clave debe tener entre 8 y 63 caracteres"); }
-	xSemaphoreTake(s_m, portMAX_DELAY); strcpy(s_ssid, s); strcpy(s_pass, p ? p : ""); xSemaphoreGive(s_m);
-	nvs_handle_t h; esp_err_t e = nvs_open(netNs(), NVS_READWRITE, &h); if (e == ESP_OK) { e = nvs_set_str(h, "ssid", s); if (e == ESP_OK) e = nvs_set_str(h, "pass", p ? p : ""); if (e == ESP_OK) e = nvs_commit(h); nvs_close(h); }
-	strlcpy(s_seen, s, sizeof s_seen); s_seenCh = 0; for (int i = 0; i < s_nl; i++) if (!strcmp(s_lst[i].ssid, s)) { s_seenCh = s_lst[i].ch; break; }
-	cJSON_Delete(j); memset(b, 0, sizeof b); if (e != ESP_OK) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "No se pudo guardar; prueba otra vez");
-	httpd_resp_sendstr(r, "ok"); vTaskDelay(pdMS_TO_TICKS(300)); s_reason = 0; esp_wifi_disconnect(); vTaskDelay(pdMS_TO_TICKS(200)); connectSta(); return ESP_OK;
+	const char* no = wifiSave(s, p); cJSON_Delete(j); memset(b, 0, sizeof b); if (no) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, no);
+	httpd_resp_sendstr(r, "ok"); vTaskDelay(pdMS_TO_TICKS(300)); wifiGo(); return ESP_OK;
 }
 static esp_err_t wizard(httpd_req_t* r) { if (s_own) { httpd_resp_set_status(r, "302 Found"); httpd_resp_set_hdr(r, "Location", "/config"); return httpd_resp_send(r, nullptr, 0); } httpd_resp_set_type(r, "text/html; charset=utf-8"); httpd_resp_set_hdr(r, "Cache-Control", "no-store"); return httpd_resp_send(r, wiz_a, wiz_b - wiz_a); }
 static esp_err_t lost(httpd_req_t* r, httpd_err_code_t) { if (s_own) return httpd_resp_send_404(r), ESP_FAIL; httpd_resp_set_status(r, "302 Found"); httpd_resp_set_hdr(r, "Location", "http://192.168.4.1/asistente"); return httpd_resp_send(r, "Asistente", HTTPD_RESP_USE_STRLEN); }
@@ -151,10 +193,7 @@ static esp_err_t lost(httpd_req_t* r, httpd_err_code_t) { if (s_own) return http
 static esp_err_t setup(httpd_req_t* r) {
 	if (s_own) return httpd_resp_send_err(r, HTTPD_403_FORBIDDEN, "La placa ya esta configurada"); if (!netAuth(r)) return ESP_OK; char b[256]; int n = 0; if (r->content_len >= sizeof b) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Demasiado largo");
 	while (n < (int)r->content_len) { int k = httpd_req_recv(r, b + n, r->content_len - n); if (k <= 0) return ESP_FAIL; n += k; } b[n] = 0; cJSON* j = cJSON_Parse(b); memset(b, 0, sizeof b);
-	const char* k = cJSON_GetStringValue(cJSON_GetObjectItem(j, "key")); const char* c = cJSON_GetStringValue(cJSON_GetObjectItem(j, "call")); bool ok = k && c && strlen(k) >= 8 && strlen(k) <= 63 && strlen(c) >= 3 && strlen(c) <= 8;
-	if (ok) { for (const char* p = k; *p; p++) ok = ok && *p > 32 && *p < 127; for (const char* p = c; *p; p++) ok = ok && ((*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9')); } if (!ok) { cJSON_Delete(j); return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Clave o indicativo no validos"); }
-	nvs_handle_t h; esp_err_t e = nvs_open(netNs(), NVS_READWRITE, &h); if (e == ESP_OK) { e = nvs_set_str(h, "appw", k); if (e == ESP_OK) e = nvs_set_str(h, "call", c); if (e == ESP_OK) e = nvs_set_u8(h, "own", 1); if (e == ESP_OK) e = nvs_commit(h); nvs_close(h); }
-	if (e == ESP_OK) { strlcpy(s_key, k, sizeof s_key); strlcpy(s_call, c, sizeof s_call); s_own = true; } cJSON_Delete(j); return e == ESP_OK ? httpd_resp_sendstr(r, "ok") : httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "No se pudo guardar; prueba otra vez");
+	const char* no = ownSave(cJSON_GetStringValue(cJSON_GetObjectItem(j, "key")), cJSON_GetStringValue(cJSON_GetObjectItem(j, "call"))); if (!no) langSave(cJSON_GetStringValue(cJSON_GetObjectItem(j, "lang"))); cJSON_Delete(j); return no ? httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, no) : httpd_resp_sendstr(r, "ok");
 }
 static esp_err_t keySet(httpd_req_t* r) {
 	if (!netAuth(r)) return ESP_OK; char b[70]; int n = 0; if (r->content_len < 8 || r->content_len > 63) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "La clave debe tener entre 8 y 63 caracteres"); while (n < (int)r->content_len) { int k = httpd_req_recv(r, b + n, r->content_len - n); if (k <= 0) return ESP_FAIL; n += k; } b[n] = 0;
@@ -163,6 +202,6 @@ static esp_err_t keySet(httpd_req_t* r) {
 }
 static esp_err_t testMode(httpd_req_t* r) { if (!netAuth(r)) return ESP_OK; httpd_resp_sendstr(r, "ok"); vTaskDelay(pdMS_TO_TICKS(500)); s_magic = 0x7E57A515; esp_restart(); return ESP_OK; }
 void netRegister(httpd_handle_t h) {
-	const httpd_uri_t u[] = { {"/config", HTTP_GET, page, nullptr}, {"/api/wifi", HTTP_GET, wifiGet, nullptr}, {"/api/wifi", HTTP_POST, wifiSet, nullptr}, {"/api/scan", HTTP_GET, scan, nullptr}, {"/asistente", HTTP_GET, wizard, nullptr}, {"/api/setup", HTTP_POST, setup, nullptr}, {"/api/prueba", HTTP_POST, testMode, nullptr}, {"/api/key", HTTP_POST, keySet, nullptr} }; httpd_register_err_handler(h, HTTPD_404_NOT_FOUND, lost);
+	const httpd_uri_t u[] = { {"/config", HTTP_GET, page, nullptr}, {"/api/wifi", HTTP_GET, wifiGet, nullptr}, {"/api/wifi", HTTP_POST, wifiSet, nullptr}, {"/api/scan", HTTP_GET, scan, nullptr}, {"/asistente", HTTP_GET, wizard, nullptr}, {"/api/setup", HTTP_POST, setup, nullptr}, {"/api/prueba", HTTP_POST, testMode, nullptr}, {"/api/key", HTTP_POST, keySet, nullptr}, {"/lang.js", HTTP_GET, langGet, nullptr}, {"/i18n.js", HTTP_GET, i18n, nullptr}, {"/api/lang", HTTP_POST, langSet, nullptr} }; httpd_register_err_handler(h, HTTPD_404_NOT_FOUND, lost);
 	for (auto& x : u) httpd_register_uri_handler(h, &x);
 }

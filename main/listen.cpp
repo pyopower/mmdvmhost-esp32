@@ -244,6 +244,12 @@ static esp_err_t netsGet(httpd_req_t* r) {
 	for (int q = 0; q <= NETS; q++) { int i = q < NETS ? q : TMP; Net& n = q < NETS ? s_cfg->n[q] : s_tmp; if (!n.kind || (i == TMP && s_cfg->cur != TMP)) continue; cJSON* o = cJSON_CreateObject(); cJSON_AddNumberToObject(o, "i", i); cJSON_AddNumberToObject(o, "kind", n.kind); cJSON_AddStringToObject(o, "name", n.name); cJSON_AddStringToObject(o, "host", n.host); cJSON_AddNumberToObject(o, "port", n.port); cJSON_AddStringToObject(o, "call", n.call); cJSON_AddNumberToObject(o, "id", n.id); cJSON_AddNumberToObject(o, "tg", n.tg); cJSON_AddStringToObject(o, "opt", n.opt); char m[2] = {n.module, 0}; cJSON_AddStringToObject(o, "module", m); cJSON_AddBoolToObject(o, "pass", n.pass[0]); cJSON_AddItemToArray(a, o); }
 	xSemaphoreGive(s_m); char* s = cJSON_PrintUnformatted(j); cJSON_Delete(j); httpd_resp_set_type(r, "application/json"); httpd_resp_set_hdr(r, "Cache-Control", "no-store"); esp_err_t e = httpd_resp_sendstr(r, s ? s : "{}"); cJSON_free(s); return e;
 }
+static bool netFrom(const cJSON* j, uint32_t i) {
+		Net x = s_cfg->n[i]; x.kind = jnum(j, "kind", x.kind); jstr(j, "name", x.name, sizeof x.name); jstr(j, "host", x.host, sizeof x.host); jstr(j, "call", x.call, sizeof x.call); jstr(j, "pass", x.pass, sizeof x.pass); jstr(j, "opt", x.opt, sizeof x.opt); if (strcmp(x.opt, s_cfg->n[i].opt)) x.tg = 0; x.port = jnum(j, "port", x.port); x.id = jnum(j, "id", x.id); const char* m = cJSON_GetStringValue(cJSON_GetObjectItem(j, "module")); if (m && *m) x.module = *m;
+		if (x.kind == ODTPK && !x.tg) x.kind = DMRK;
+		if (x.kind > ODTPK || (x.kind && (!x.host[0] || !x.port || !x.call[0] || (x.kind >= DMRK && !x.id) || (x.kind == M17K && (x.module < 'A' || x.module > 'Z'))))) return false; s_cfg->n[i] = x; return true;
+}
+bool listenSet(const cJSON* j, int i) { if (i < 0 || i >= NETS) return false; xSemaphoreTake(s_m, portMAX_DELAY); bool ok = netFrom(j, i) && save(); xSemaphoreGive(s_m); s_gen++; return ok; }
 // {"cur":n} elige red (-1 = ninguna); {"i":n,"kind":...} guarda una; sin "pass" se conserva la que habia.
 static esp_err_t netsSet(httpd_req_t* r) {
 	if (!netAuth(r)) return ESP_OK; char b[640]; int n = 0; if (r->content_len >= sizeof b) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Demasiado largo");
@@ -258,9 +264,7 @@ static esp_err_t netsSet(httpd_req_t* r) {
 		jstr(tn, "name", x.name, sizeof x.name); if (ok) { s_tmp = x; s_cfg->cur = TMP; }
 	}
 	if (cJSON_IsTrue(cJSON_GetObjectItem(j, "keep"))) { int k = 0; while (k < NETS && s_cfg->n[k].kind) k++; ok = s_cfg->cur == TMP && k < NETS; if (ok) { s_cfg->n[k] = s_tmp; s_cfg->cur = k; } }
-	if (cJSON_HasObjectItem(j, "i")) { uint32_t i = jnum(j, "i", 99); if (i >= NETS) ok = false; else { Net x = s_cfg->n[i]; x.kind = jnum(j, "kind", x.kind); jstr(j, "name", x.name, sizeof x.name); jstr(j, "host", x.host, sizeof x.host); jstr(j, "call", x.call, sizeof x.call); jstr(j, "pass", x.pass, sizeof x.pass); jstr(j, "opt", x.opt, sizeof x.opt); if (strcmp(x.opt, s_cfg->n[i].opt)) x.tg = 0; x.port = jnum(j, "port", x.port); x.id = jnum(j, "id", x.id); const char* m = cJSON_GetStringValue(cJSON_GetObjectItem(j, "module")); if (m && *m) x.module = *m;
-		if (x.kind == ODTPK && !x.tg) x.kind = DMRK;
-		if (x.kind > ODTPK || (x.kind && (!x.host[0] || !x.port || !x.call[0] || (x.kind >= DMRK && !x.id) || (x.kind == M17K && (x.module < 'A' || x.module > 'Z'))))) ok = false; else s_cfg->n[i] = x; } }
+	if (cJSON_HasObjectItem(j, "i")) { uint32_t i = jnum(j, "i", 99); ok = i < NETS && netFrom(j, i); }
 	const cJSON* c = cJSON_GetObjectItem(j, "cur"); if (ok && cJSON_IsNumber(c)) { if (c->valueint < -1 || c->valueint >= NETS || (c->valueint >= 0 && !s_cfg->n[c->valueint].kind)) ok = false; else s_cfg->cur = c->valueint; }
 	bool st = ok && save(); xSemaphoreGive(s_m); cJSON_Delete(j); if (!ok) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Datos no validos"); if (!st) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "Fallo interno de la placa; prueba otra vez"); s_gen++; return httpd_resp_sendstr(r, "ok");
 }

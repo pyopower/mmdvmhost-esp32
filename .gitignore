@@ -13,3 +13,6 @@ components/mmdvmhost/host/*
 !components/mmdvmhost/host/*.h
 !components/mmdvmhost/host/LICENCE
 !components/mmdvmhost/host/README.md
+instalador/i18n.js
+instalador/version.txt
+instalador/*.bin

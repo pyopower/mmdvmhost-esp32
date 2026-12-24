@@ -6,3 +6,4 @@
 void listenInit();
 void listenStart(httpd_handle_t h);
 void listenOwner(std::string& call, uint32_t& id);
+struct cJSON; bool listenSet(const cJSON* red, int i);      // guarda una red (mismos campos que /api/nets)

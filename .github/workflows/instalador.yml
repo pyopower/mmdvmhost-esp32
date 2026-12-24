@@ -1,0 +1,40 @@
+# Publica el instalador web con el firmware de la ultima version.
+name: Instalador
+on:
+  push:
+    branches: [main]
+    paths: ['instalador/**', 'web/i18n.js', '.github/workflows/instalador.yml']
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Firmware de la ultima version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp web/i18n.js instalador/
+          v=$(gh release list --limit 1 --json tagName -q '.[0].tagName')
+          gh release download "$v" -p mmdvmhost-esp32-completo.bin -D instalador
+          echo "$v" > instalador/version.txt
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: instalador
+      - id: pages
+        uses: actions/deploy-pages@v4

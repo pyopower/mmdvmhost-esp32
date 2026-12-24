@@ -9,7 +9,7 @@ let bg=null,paused=false;
 function keepAlive(){if(bg){if(!paused)bg.play().catch(()=>{});return}const n=80000,b=new DataView(new ArrayBuffer(44+n*2)),w=(o,t)=>[...t].forEach((c,i)=>b.setUint8(o+i,c.charCodeAt(0)));w(0,"RIFF");b.setUint32(4,36+n*2,true);w(8,"WAVEfmt ");b.setUint32(16,16,true);b.setUint16(20,1,true);b.setUint16(22,1,true);b.setUint32(24,8000,true);b.setUint32(28,16000,true);b.setUint16(32,2,true);b.setUint16(34,16,true);w(36,"data");b.setUint32(40,n*2,true);for(let i=0;i<n;i++)b.setInt16(44+i*2,Math.round(40*Math.sin(2*Math.PI*25*i/8000)),true);
 bg=new Audio(URL.createObjectURL(new Blob([b.buffer],{type:"audio/wav"})));bg.loop=true;bg.play().catch(()=>{});
 if("mediaSession" in navigator){const m=navigator.mediaSession;m.setActionHandler("pause",()=>{paused=true;hush();ctx.suspend();bg.pause();m.playbackState="paused"});m.setActionHandler("play",()=>{paused=false;ctx.resume();bg.play();m.playbackState="playing"})}}
-function session(){if(!bg||!("mediaSession" in navigator))return;const c=D.nets.find(n=>n.i===D.cur),t=call&&call.on?call.ta||call.src:"En espera",a=(c?c.name:"Sin red")+(D.link===2?"":" · "+L[D.link]);if(session.k===t+a)return;session.k=t+a;navigator.mediaSession.metadata=new MediaMetadata({title:t,artist:a})}
+function session(){if(!bg||!("mediaSession" in navigator))return;const c=D.nets.find(n=>n.i===D.cur),t=call&&call.on?call.ta||call.src:"En espera",a=(c?c.name:tr("Sin red"))+(D.link===2?"":" · "+tr(L[D.link]));if(session.k===t+a)return;session.k=t+a;navigator.mediaSession.metadata=new MediaMetadata({title:tr(t),artist:a})}
 // Al volver: reanudar el sonido, reconectar si se habia congelado y reabrir el microfono si estaba en uso.
 let tick=Date.now(),micWas=false;
 async function wake(){if(!ctx)return;if(!paused){await ctx.resume();keepAlive()}if(Date.now()-tick>90000&&sock){const s=sock;sock=null;s.close()}next=0;await load();if(micWas){micWas=false;micOpen().catch(()=>{})}}
@@ -46,7 +46,7 @@ function decode(a){const len=a.length-1;kind=a[0];new Uint8Array(W.memory.buffer
 function voice(a){if(a[0]===0xE3)return micBack(a);if(!W||!ctx||mic.busy||paused)return;play(a)}
 function play(a){const p=decode(a);if(!p)return;const x=up(p),b=ctx.createBuffer(1,x.length,48000);b.copyToChannel(x,0);const s=ctx.createBufferSource();s.buffer=b;s.connect(gain);const t=ctx.currentTime;if(next<t+.02)next=t+.3;if(next>t+(mic.busy?40:3))return;s.start(next);next+=b.duration;srcs.add(s);s.onended=()=>srcs.delete(s)}
 // Pantalla: canal arriba, quien habla en medio, un solo boton abajo.
-function draw(){session();const c=D.nets.find(n=>n.i===D.cur),tx=mic.on&&mic.mode==="tx",rx=!!(call&&call.on),t=tx?mic.t0:call&&call.t0,s=Math.max(0,Math.round((Date.now()-t)/1000)),set=(i,v)=>{if($(i).textContent!==v)$(i).textContent=v};mini();
+function draw(){session();const c=D.nets.find(n=>n.i===D.cur),tx=mic.on&&mic.mode==="tx",rx=!!(call&&call.on),t=tx?mic.t0:call&&call.t0,s=Math.max(0,Math.round((Date.now()-t)/1000)),set=(i,v)=>{v=tr(v);if($(i).textContent!==v)$(i).textContent=v};mini();
 set("net",c?c.name:"Elige un canal");$("air").className=tx?"tx":rx?"rx":"off";set("who",tx?"Estás hablando":rx?call.ta||call.src:!c?"Sin canal":D.link===2?"En espera":L[D.link]);set("to",tx?s+" s":rx?(call.ta&&!call.ta.includes(call.src)?call.src+" · ":"")+"hacia "+call.dst+" · "+s+" s":"\u00a0");
 $("keep").hidden=D.cur!==99;$("ptt").hidden=!(c&&D.via===3&&c.tg&&D.link===2);labels()}
 // Ultimos escuchados, sin repetir estacion.
