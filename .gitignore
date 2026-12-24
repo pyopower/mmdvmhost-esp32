@@ -1,0 +1,15 @@
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+dependencies.lock
+backup/
+local/
+web/voz.wasm
+web/trabajo/
+web/voz/prueba/
+components/mmdvmhost/host/*
+!components/mmdvmhost/host/*.cpp
+!components/mmdvmhost/host/*.h
+!components/mmdvmhost/host/LICENCE
+!components/mmdvmhost/host/README.md

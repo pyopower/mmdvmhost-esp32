@@ -1,0 +1,8 @@
+#pragma once
+#include "esp_http_server.h"
+#include <cstdint>
+#include <string>
+// Escucha de redes sin modem: una red cada vez, y la voz codificada va al navegador.
+void listenInit();
+void listenStart(httpd_handle_t h);
+void listenOwner(std::string& call, uint32_t& id);
