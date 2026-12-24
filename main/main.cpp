@@ -31,7 +31,9 @@ extern "C" void app_main() {
 	setvbuf(stdout, nullptr, _IOLBF, 256);
 	esp_err_t e = nvs_flash_init(); if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
 	esp_vfs_littlefs_conf_t f = {}; f.base_path = "/data"; f.partition_label = "storage"; f.format_if_mount_failed = true; ESP_ERROR_CHECK(esp_vfs_littlefs_register(&f));
-	struct stat st; if (stat("/data/MMDVM.ini", &st) != 0) { FILE* o = fopen("/data/MMDVM.ini", "w"); fwrite(ini_a, 1, ini_b - ini_a, o); fclose(o); }
+	{ // El de fabrica, siempre al dia con el firmware: solo se escribe si ha cambiado.
+		size_t l = ini_b - ini_a, i = 0; int c = 0; FILE* o = fopen("/data/MMDVM.ini", "r"); if (o) { while ((c = fgetc(o)) != EOF && i < l && c == (unsigned char)ini_a[i]) i++; fclose(o); }
+		if ((!o || c != EOF || i != l) && (o = fopen("/data/MMDVM.ini", "w"))) { fwrite(ini_a, 1, l, o); fclose(o); } }
 	ESP_ERROR_CHECK(esp_netif_init()); ESP_ERROR_CHECK(esp_event_loop_create_default());
 	netStart(); modemInit(); webStart(); listenRadio();
 	xTaskCreatePinnedToCore(hostTask, "mmdvmhost", 24576, nullptr, 10, &s_host, 1);
