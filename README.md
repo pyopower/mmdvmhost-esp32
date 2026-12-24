@@ -24,7 +24,7 @@ Se puede usar de dos maneras:
 - Buscador único de TG y reflectores, canales guardados y últimos escuchados.
 - Páginas en español e inglés.
 - Instalador web, asistente de primer arranque desde el móvil y actualización por WiFi.
-- Hotspot con un módem MMDVM: une tu walkie con la red elegida (ver más abajo).
+- Hotspot con un módem MMDVM: une tu walkie con varias redes DMR a la vez, por prefijo, y con reflectores YSF y M17 (ver más abajo).
 
 ## Cómo se ve
 
@@ -41,7 +41,7 @@ Se puede usar de dos maneras:
 | Escuchar DMR e YSF | Probado en redes reales |
 | Hablar en DMR (ADN) e YSF | Probado en redes reales |
 | Hablar en BrandMeister y TGIF | Sin probar en la red real |
-| M17 | Probado solo contra un reflector de pruebas |
+| M17 | Hablar, probado en un reflector URF real |
 | iPhone | Sin probar |
 | Módem MMDVM en DMR, YSF y M17 | Probado con un módem simulado; **falta probarlo con uno real** |
 | D-Star, P25, NXDN y POCSAG | Todavía sin red con la que unirlos |
@@ -110,8 +110,18 @@ Después, en **Ajustes, Módem de radio**, marca que tienes un módem y pon la f
 
 Cómo funciona:
 
-- El walkie habla por **la red elegida en la radio web**, y oye lo que llega de ella. Una red cada vez: con una red DMR elegida, el walkie debe estar en DMR.
-- En DMR, al pulsar en otro TG desde el walkie se cambia a ese TG. El navegador sigue hablando en el suyo.
+- **En DMR**, el walkie está conectado a la vez a varias de tus redes y eliges con el número de TG:
+
+  | En el walkie | Va a |
+  |---|---|
+  | `214` | TG 214 de la red sin prefijo |
+  | `7000214` | TG 214 de la red con prefijo 7 |
+  | `8000214` | TG 214 de la red con prefijo 8 |
+
+  Al activar el módem por primera vez se reparten solas: ADN Systems sin prefijo, BrandMeister con el 7 y TGIF con el 8. Se cambia en Ajustes, al editar cada red (prefijos del 1 al 9, hasta 4 redes a la vez). Lo que llega de una red con prefijo se oye en su número largo, así que en el walkie conviene un canal con ese TG de recepción.
+- Si hablan en dos redes a la vez, se oye una; la que acabas de usar tiene preferencia durante 10 segundos.
+- Las llamadas privadas van a la última red que has usado.
+- **En YSF y M17**, el walkie usa el reflector elegido en la radio web.
 - De fábrica **solo entra tu propio indicativo o DMR ID**. Se puede abrir a otros en el mismo apartado.
 - Lo que dices desde el navegador va a la red, no a la radio.
 

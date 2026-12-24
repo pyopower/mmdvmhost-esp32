@@ -2,6 +2,7 @@
 #include "web.h"
 #include "net.h"
 #include "modem.h"
+#include "listen.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
@@ -32,7 +33,7 @@ extern "C" void app_main() {
 	esp_vfs_littlefs_conf_t f = {}; f.base_path = "/data"; f.partition_label = "storage"; f.format_if_mount_failed = true; ESP_ERROR_CHECK(esp_vfs_littlefs_register(&f));
 	struct stat st; if (stat("/data/MMDVM.ini", &st) != 0) { FILE* o = fopen("/data/MMDVM.ini", "w"); fwrite(ini_a, 1, ini_b - ini_a, o); fclose(o); }
 	ESP_ERROR_CHECK(esp_netif_init()); ESP_ERROR_CHECK(esp_event_loop_create_default());
-	netStart(); modemInit(); webStart();
+	netStart(); modemInit(); webStart(); listenRadio();
 	xTaskCreatePinnedToCore(hostTask, "mmdvmhost", 24576, nullptr, 10, &s_host, 1);
 	volatile bool never = false; char tmp[8]; if (never) { lookupId(1, tmp, sizeof tmp); otaFrom("https://localhost/"); }
 	bool valid = false; uint32_t idle0 = 0, idle1 = 0; int64_t t0 = esp_timer_get_time();

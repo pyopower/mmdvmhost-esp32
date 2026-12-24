@@ -56,6 +56,6 @@ static esp_err_t set(httpd_req_t* r) {
 	if (!no) { if (cJSON_IsBool(on)) c.on = cJSON_IsTrue(on); if (cJSON_IsBool(op)) c.open = cJSON_IsTrue(op); if (u) { memset(c.udp, 0, sizeof c.udp); strlcpy(c.udp, u, sizeof c.udp); } c.rx = rx; c.tx = tx; c.orx = orx; c.otx = otx; c.cc = cc; c.level = lv; c.tp = tp; c.rp = rp; }
 	cJSON_Delete(j); if (no) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, no);
 	nvs_handle_t h; esp_err_t e = nvs_open(netNs(), NVS_READWRITE, &h); if (e == ESP_OK) { e = nvs_set_blob(h, "modem", &c, sizeof c); if (e == ESP_OK) e = nvs_commit(h); nvs_close(h); }
-	if (e != ESP_OK) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "No se pudo guardar; prueba otra vez"); httpd_resp_sendstr(r, "ok"); vTaskDelay(pdMS_TO_TICKS(500)); esp_restart(); return ESP_OK;
+	if (e != ESP_OK) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "No se pudo guardar; prueba otra vez"); if (c.on) listenPrefixes(); httpd_resp_sendstr(r, "ok"); vTaskDelay(pdMS_TO_TICKS(500)); esp_restart(); return ESP_OK;
 }
 void modemRegister(httpd_handle_t h) { const httpd_uri_t u[] = {{"/api/modem", HTTP_GET, get, nullptr}, {"/api/modem", HTTP_POST, set, nullptr}}; for (auto& x : u) httpd_register_uri_handler(h, &x); }
