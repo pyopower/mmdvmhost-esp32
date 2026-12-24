@@ -31,7 +31,7 @@ const char* modemIni() {
 		{"Modem", "Protocol", ip[0] ? "udp" : "uart"}, {"Modem", "UARTPort", pin}, {"Modem", "ModemAddress", ip}, {"Modem", "ModemPort", port}, {"Modem", "LocalAddress", "0.0.0.0"}, {"Modem", "LocalPort", "3335"},
 		{"Modem", "RXOffset", n(c.orx)}, {"Modem", "TXOffset", n(c.otx)}, {"Modem", "RFLevel", n(c.level)},
 		{"DMR", "Enable", id ? "1" : "0"}, {"DMR", "ColorCode", n(c.cc)}, {"DMR", "SelfOnly", self}, {"DMR", "SFR", "0"}, {"System Fusion", "SelfOnly", self}, {"M17", "SelfOnly", self},
-		{"D-Star", "Enable", "0"}, {"P25", "Enable", id || c.open ? "1" : "0"}, {"P25", "SelfOnly", self}, {"P25", "OverrideUIDCheck", "1"}, {"NXDN", "Enable", nx || c.open ? "1" : "0"}, {"NXDN", "Id", n(nx ? nx : 1)}, {"NXDN", "SelfOnly", self}, {"POCSAG", "Enable", "0"} };      // sin red con la que unirlos
+		{"D-Star", "Enable", "1"}, {"D-Star", "SelfOnly", self}, {"P25", "Enable", id || c.open ? "1" : "0"}, {"P25", "SelfOnly", self}, {"P25", "OverrideUIDCheck", "1"}, {"NXDN", "Enable", nx || c.open ? "1" : "0"}, {"NXDN", "Id", n(nx ? nx : 1)}, {"NXDN", "SelfOnly", self}, {"POCSAG", "Enable", "0"} };      // sin red con la que unirlos
 	FILE* f = fopen(RADIO, "w"); if (!f) return "/data/MMDVM.ini"; std::string sec;
 	for (const char* p = ini_a; p < ini_b;) { const char* e = (const char*)memchr(p, '\n', ini_b - p); if (!e) e = ini_b; std::string l(p, e - p); p = e + 1; while (!l.empty() && (l.back() == '\r' || !l.back())) l.pop_back(); if (l.empty()) continue;
 		if (l[0] == '[') { sec = l.substr(1, l.find(']') - 1); fprintf(f, "%s\n", l.c_str()); for (auto& r : R) if (sec == r.s && !r.v.empty()) fprintf(f, "%s=%s\n", r.k, r.v.c_str()); continue; }

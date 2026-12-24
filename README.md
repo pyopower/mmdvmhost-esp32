@@ -4,12 +4,12 @@ Radio digital de red en una placa ESP32-S3 de pocos euros, manejada desde el nav
 
 Se puede usar de dos maneras:
 
-- **Sin módem: radio de red.** Solo la placa. Escuchas y hablas en DMR, YSF, M17, P25 y NXDN desde el navegador del móvil. No emite nada por radio ni necesita antena.
+- **Sin módem: radio de red.** Solo la placa. Escuchas y hablas en DMR, YSF, D-Star, M17, P25 y NXDN desde el navegador del móvil. No emite nada por radio ni necesita antena.
 - **Con un módem MMDVM: hotspot completo.** Añades un módem (por ejemplo, un HAT MMDVM de Raspberry Pi) y hablas con tu walkie, como en cualquier hotspot. La radio web sigue disponible. *Esta parte es experimental: falta probarla con un módem real.*
 
 **[Instálalo desde el navegador](https://pyopower.github.io/mmdvmhost-esp32/)**: conectas la placa por USB, rellenas tus datos y listo.
 
-*English: a digital voice network radio (DMR, YSF, M17, P25, NXDN) on a tiny ESP32-S3 board, used from your phone's browser. It works on its own, or with an MMDVM modem as a full hotspot for your handheld (experimental). [Install it from your browser](https://pyopower.github.io/mmdvmhost-esp32/). The installer and the board's pages are available in English. For licensed radio amateurs only.*
+*English: a digital voice network radio (DMR, YSF, D-Star, M17, P25, NXDN) on a tiny ESP32-S3 board, used from your phone's browser. It works on its own, or with an MMDVM modem as a full hotspot for your handheld (experimental). [Install it from your browser](https://pyopower.github.io/mmdvmhost-esp32/). The installer and the board's pages are available in English. For licensed radio amateurs only.*
 
 ![Placa ESP32-S3 Super Mini junto a una moneda de 1 euro, dibujo a escala](img/tamano.svg)
 
@@ -20,12 +20,12 @@ Se puede usar de dos maneras:
 
 ## Qué hace
 
-- Escuchar y hablar desde el navegador en **DMR** (ADN Systems, BrandMeister, TGIF), **YSF**, **M17**, **P25** y **NXDN**.
+- Escuchar y hablar desde el navegador en **DMR** (ADN Systems, BrandMeister, TGIF), **YSF**, **D-Star** (REF, XRF, DCS y XLX), **M17**, **P25** y **NXDN**.
 - Tiempo máximo de 3 minutos por cambio, con tonos de aviso en los últimos 10 segundos.
 - Buscador único de TG y reflectores, canales guardados y últimos escuchados.
 - Páginas en español e inglés.
 - Instalador web, asistente de primer arranque desde el móvil y actualización por WiFi.
-- Hotspot con un módem MMDVM: une tu walkie con varias redes DMR a la vez, por prefijo, y con reflectores YSF, M17, P25 y NXDN (ver más abajo).
+- Hotspot con un módem MMDVM: une tu walkie con varias redes DMR a la vez, por prefijo, y con reflectores YSF, D-Star, M17, P25 y NXDN (ver más abajo).
 
 ## Cómo se ve
 
@@ -46,8 +46,9 @@ Se puede usar de dos maneras:
 | iPhone | Sin probar |
 | Escuchar P25 y NXDN | Voz de reflectores reales decodificada |
 | Hablar en P25 y NXDN | Probado con los reflectores oficiales en local; **falta probarlo en una red real** |
-| Módem MMDVM en DMR, YSF, M17, P25 y NXDN | Probado con un módem simulado; **falta probarlo con uno real** |
-| D-Star y POCSAG | Todavía sin red con la que unirlos |
+| D-Star, escuchar y hablar | Probado por DCS, XRF y REF contra un reflector propio; conecta con reflectores públicos |
+| Módem MMDVM en DMR, YSF, D-Star, M17, P25 y NXDN | Probado con un módem simulado; **falta probarlo con uno real** |
+| POCSAG | Todavía sin red con la que unirlos |
 
 ## Qué placa sirve
 
@@ -124,7 +125,9 @@ Cómo funciona:
   Al activar el módem por primera vez se reparten solas: ADN Systems sin prefijo, BrandMeister con el 7 y TGIF con el 8. Se cambia en Ajustes, al editar cada red (prefijos del 1 al 9, hasta 4 redes a la vez). Lo que llega de una red con prefijo se oye en su número largo, así que en el walkie conviene un canal con ese TG de recepción.
 - Si hablan en dos redes a la vez, se oye una; la que acabas de usar tiene preferencia durante 10 segundos.
 - Las llamadas privadas van a la última red que has usado.
-- **En YSF, M17, P25 y NXDN**, el walkie usa el reflector elegido en la radio web. En P25 y NXDN da igual el TG que marque el walkie: siempre sale por el del reflector.
+- **En YSF, D-Star, M17, P25 y NXDN**, el walkie usa el reflector elegido en la radio web. En P25 y NXDN da igual el TG que marque el walkie: siempre sale por el del reflector.
+- **D-Star:** en el walkie pon `RPT1` = tu indicativo con una **B** en la octava posición, `RPT2` = tu indicativo con una **G** en la octava y `UR` = `CQCQCQ`. Aunque el hotspot sea símplex, el canal debe ir en modo repetidor (DUP) con desplazamiento 0.
+- **Reflectores REF:** tu indicativo tiene que estar registrado en D-Star (dstargateway.org). Los DCS, XLX y XRF no lo piden.
 - **NXDN** necesita tu NXDN ID: escríbelo en la radio web, en **Cambiar**, al elegir un reflector NXDN. P25 usa tu DMR ID.
 - De fábrica **solo entra tu propio indicativo o DMR ID**. Se puede abrir a otros en el mismo apartado.
 - Lo que dices desde el navegador va a la red, no a la radio.
@@ -138,7 +141,7 @@ Solo hace falta Docker:
 ./compilar.sh r8    # placas R8
 ```
 
-La parte de voz del navegador ya viene compilada. Para rehacerla: `web/compilar.sh`.
+La parte de voz del navegador ya viene compilada. Para rehacerla, y para comprimir las páginas de `web/` si las cambias: `web/compilar.sh`.
 
 ## Créditos
 

@@ -24,8 +24,8 @@
 #include <atomic>
 #include <cstring>
 extern const char i18_a[] asm("_binary_i18n_js_gz_start"), i18_b[] asm("_binary_i18n_js_gz_end");
-extern const char wiz_a[] asm("_binary_asistente_html_start"), wiz_b[] asm("_binary_asistente_html_end");
-extern const char cfg_a[] asm("_binary_config_html_start"), cfg_b[] asm("_binary_config_html_end");
+extern const char wiz_a[] asm("_binary_asistente_html_gz_start"), wiz_b[] asm("_binary_asistente_html_gz_end");
+extern const char cfg_a[] asm("_binary_config_html_gz_start"), cfg_b[] asm("_binary_config_html_gz_end");
 static char s_key[64], s_call[12], s_ssid[33], s_pass[65];
 static SemaphoreHandle_t s_m;                         // protege s_ssid y s_pass
 static std::atomic<bool> s_up{false}, s_scan{false}, s_ap{true};
@@ -121,7 +121,7 @@ bool netAuth(httpd_req_t* r) {
 	return true;
 }
 static esp_err_t sendJson(httpd_req_t* r, cJSON* j) { char* s = cJSON_PrintUnformatted(j); cJSON_Delete(j); httpd_resp_set_type(r, "application/json"); httpd_resp_set_hdr(r, "Cache-Control", "no-store"); esp_err_t e = httpd_resp_sendstr(r, s ? s : "{}"); cJSON_free(s); return e; }
-static esp_err_t page(httpd_req_t* r) { if (!netAuth(r)) return ESP_OK; httpd_resp_set_type(r, "text/html; charset=utf-8"); return httpd_resp_send(r, cfg_a, cfg_b - cfg_a); }
+static esp_err_t page(httpd_req_t* r) { if (!netAuth(r)) return ESP_OK; httpd_resp_set_type(r, "text/html; charset=utf-8"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); return httpd_resp_send(r, cfg_a, cfg_b - cfg_a); }
 static esp_err_t wifiGet(httpd_req_t* r) {
 	if (!netAuth(r)) return ESP_OK;
 	cJSON* j = cJSON_CreateObject(); xSemaphoreTake(s_m, portMAX_DELAY); cJSON_AddStringToObject(j, "ssid", s_ssid); xSemaphoreGive(s_m);
@@ -187,7 +187,7 @@ static esp_err_t wifiSet(httpd_req_t* r) {
 	const char* no = wifiSave(s, p); cJSON_Delete(j); memset(b, 0, sizeof b); if (no) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, no);
 	httpd_resp_sendstr(r, "ok"); vTaskDelay(pdMS_TO_TICKS(300)); wifiGo(); return ESP_OK;
 }
-static esp_err_t wizard(httpd_req_t* r) { if (s_own) { httpd_resp_set_status(r, "302 Found"); httpd_resp_set_hdr(r, "Location", "/config"); return httpd_resp_send(r, nullptr, 0); } httpd_resp_set_type(r, "text/html; charset=utf-8"); httpd_resp_set_hdr(r, "Cache-Control", "no-store"); return httpd_resp_send(r, wiz_a, wiz_b - wiz_a); }
+static esp_err_t wizard(httpd_req_t* r) { if (s_own) { httpd_resp_set_status(r, "302 Found"); httpd_resp_set_hdr(r, "Location", "/config"); return httpd_resp_send(r, nullptr, 0); } httpd_resp_set_type(r, "text/html; charset=utf-8"); httpd_resp_set_hdr(r, "Cache-Control", "no-store"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); return httpd_resp_send(r, wiz_a, wiz_b - wiz_a); }
 static esp_err_t lost(httpd_req_t* r, httpd_err_code_t) { if (s_own) return httpd_resp_send_404(r), ESP_FAIL; httpd_resp_set_status(r, "302 Found"); httpd_resp_set_hdr(r, "Location", "http://192.168.4.1/asistente"); return httpd_resp_send(r, "Asistente", HTTPD_RESP_USE_STRLEN); }
 // Pone dueno a la placa: a partir de aqui todo pide la clave.
 static esp_err_t setup(httpd_req_t* r) {

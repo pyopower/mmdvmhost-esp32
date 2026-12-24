@@ -7,4 +7,4 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e EM_CACHE=/tmp/emc -v "$PW
  emcmake cmake -S trabajo/mbelib-neo -B trabajo/b -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Os -DBUILD_TESTING=OFF -DMBELIB_BUILD_TESTS=OFF -DMBELIB_WARNINGS_AS_ERRORS=OFF -DMBELIB_BUILD_EXAMPLES=OFF
  cmake --build trabajo/b -j"$(nproc)"; A=$(find trabajo/b -name "libmbe-neo*.a" | head -1)
  em++ -Os -flto -w -std=c++17 -fno-exceptions -fno-rtti -Ivoz -Ivoz/ysf -Itrabajo/mbelib-neo/include -Itrabajo/b/include voz/*.cpp voz/ysf/{YSFPayload,YSFFICH,YSFConvolution,CRC,Golay24128,Utils}.cpp voz/c2/*.cpp $A -sSTANDALONE_WASM --no-entry -sINITIAL_MEMORY=4MB -sSTACK_SIZE=262144 -sEXPORTED_FUNCTIONS=_v_in,_v_pcm,_v_err,_v_reset,_v_decode,_v_mic,_v_out,_v_ereset,_v_encode,_v_call,_v_ysfend -o voz.wasm'
-gzip -9nc voz.wasm > ../main/voz.wasm.gz; gzip -9nc voz.js > ../main/voz.js.gz; gzip -9nc i18n.js > ../main/i18n.js.gz; ls -l ../main/voz.*.gz
+gzip -9nc voz.wasm > ../main/voz.wasm.gz; gzip -9nc voz.js > ../main/voz.js.gz; gzip -9nc i18n.js > ../main/i18n.js.gz; for x in config escuchar asistente; do gzip -9nc $x.html > ../main/$x.html.gz; done; ls -l ../main/voz.*.gz
