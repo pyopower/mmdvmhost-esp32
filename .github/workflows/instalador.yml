@@ -1,11 +1,10 @@
 # Publica el instalador web con el firmware de la ultima version.
+# Al sacar una version hay que lanzarlo a mano: gh workflow run instalador.yml --ref main
 name: Instalador
 on:
   push:
     branches: [main]
     paths: ['instalador/**', 'web/i18n.js', '.github/workflows/instalador.yml']
-  release:
-    types: [published]
   workflow_dispatch:
 permissions:
   contents: read
