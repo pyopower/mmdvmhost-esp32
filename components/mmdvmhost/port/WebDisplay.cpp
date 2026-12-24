@@ -20,6 +20,7 @@ class CWebDisplay : public CNullDisplay {
 	void end(const char* m, unsigned slot = 0) { std::lock_guard<std::mutex> l(s_m); end_(m, slot); }
 	void ber(const char* m, float b, unsigned slot = 0) { std::lock_guard<std::mutex> l(s_m); if (Activity* a = cur(m, slot)) a->ber = b; }
 	void rssi(const char* m, unsigned char r, unsigned slot = 0) { std::lock_guard<std::mutex> l(s_m); if (Activity* a = cur(m, slot)) a->rssi = -int(r); }
+	static std::string ten(const char* p) { std::string s(p, ::strnlen(p, 10)); while (!s.empty() && s.back() == ' ') s.pop_back(); return s; }
 	static std::string tg(bool g, unsigned d) { return (g ? "TG " : "") + std::to_string(d); }
 protected:
 	void writeDStarInt(const char* a, const char* b, const char* y, const char* t, const char*) override { start("D-Star", 0, (std::string(a, 8) + "/" + std::string(b, 4)).c_str(), std::string(y, 8).c_str(), t); }
@@ -27,7 +28,7 @@ protected:
 	void writeDMRInt(unsigned s, const std::string& a, bool g, const std::string& d, const char* t) override { start("DMR", s, a.c_str(), ((g ? "TG " : "") + d).c_str(), t); }
 	void writeDMRTAInt(unsigned s, const unsigned char* ta, const char*) override { std::lock_guard<std::mutex> l(s_m); if (ta) if (Activity* a = cur("DMR", s)) cp(a->ta, sizeof a->ta, (const char*)ta), s_ver++; }
 	void clearDMRInt(unsigned s) override { end("DMR", s); }  void writeDMRBERInt(unsigned s, float b) override { ber("DMR", b, s); }  void writeDMRRSSIInt(unsigned s, unsigned char r) override { rssi("DMR", r, s); }
-	void writeFusionInt(const char* a, const char* d, unsigned char, const char* t, const char*) override { start("YSF", 0, a, d, t); }
+	void writeFusionInt(const char* a, const char* d, unsigned char, const char* t, const char*) override { start("YSF", 0, ten(a).c_str(), ten(d).c_str(), t); }      // 10 letras, sin cero al final
 	void clearFusionInt() override { end("YSF"); }  void writeFusionBERInt(float b) override { ber("YSF", b); }  void writeFusionRSSIInt(unsigned char r) override { rssi("YSF", r); }
 	void writeP25Int(const char* a, bool g, unsigned d, const char* t) override { start("P25", 0, a, tg(g, d).c_str(), t); }
 	void clearP25Int() override { end("P25"); }  void writeP25BERInt(float b) override { ber("P25", b); }  void writeP25RSSIInt(unsigned char r) override { rssi("P25", r); }

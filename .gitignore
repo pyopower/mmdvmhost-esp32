@@ -16,3 +16,4 @@ components/mmdvmhost/host/*
 instalador/i18n.js
 instalador/version.txt
 instalador/*.bin
+build-r8/

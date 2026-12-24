@@ -12,9 +12,13 @@ fetch("version.txt").then(r=>r.ok?r.text():"").then(t=>$("ver").textContent=t.tr
 function data(){const call=$("call").value.toUpperCase(),full=+($("id").value+$("sf").value),L=[];if($("id").value){if($("a").checked)L.push(["ADN Systems",$("as").value,$("ap").value]);if($("b").checked)L.push(["BrandMeister",$("bs").value,$("bp").value]);if($("t").checked)L.push(["TGIF","tgif.network",$("tp").value])}
 return{lang:LANG,key:$("k").value,call,ssid:$("s").value,pass:$("p").value,nets:L.map(([name,host,pass])=>({kind:3,name,host:host.trim(),port:62031,call,id:full,pass}))}}
 async function pick(){if(!serial)return WebUSBSerialPort.requestPort();const l=(await serial.getPorts()).filter(p=>p.getInfo().usbVendorId===ESP);return l.length===1?l[0]:serial.requestPort({filters:[{usbVendorId:ESP}]})}
+// La PSRAM que lleva dentro el chip decide el fichero: 2 MB (quad) u 8 MB (octal). Las que no llevan no sirven.
+async function image(es,chip){
+	if(!/ESP32-S3/.test(chip))throw Error("Esta placa es "+chip+". Hace falta una ESP32-S3 con PSRAM");const c=await es.chip.getPsramCap(es);log("PSRAM: "+c);
+	if(c!==1&&c!==2)throw Error("Esta ESP32-S3 no lleva la PSRAM que hace falta (2 u 8 MB)");return c===1?"mmdvmhost-esp32-r8-completo.bin":"mmdvmhost-esp32-completo.bin"}
+async function firmware(name){const r=await fetch(name,{cache:"no-cache"});if(!r.ok)throw Error("No se pudo descargar el firmware");const fw=new Uint8Array(await r.arrayBuffer());if(fw[0]!==0xE9||fw.length<1e6)throw Error("El firmware descargado no es válido");return fw}
 async function flash(port,erase){
-	const r=await fetch("mmdvmhost-esp32-completo.bin",{cache:"no-cache"});if(!r.ok)throw Error("No se pudo descargar el firmware");const fw=new Uint8Array(await r.arrayBuffer());if(fw[0]!==0xE9||fw.length<1e6)throw Error("El firmware descargado no es válido");
-	const tr=new Transport(port,false);try{const es=new ESPLoader({transport:tr,baudrate:460800,terminal:{clean(){},writeLine:log,write:log}});say("Conectando con la placa…","",null);const chip=await es.main();if(!/ESP32-S3/.test(chip))throw Error("Esta placa es "+chip+". Hace falta una ESP32-S3");
+	const tr=new Transport(port,false);try{const es=new ESPLoader({transport:tr,baudrate:460800,terminal:{clean(){},writeLine:log,write:log}});say("Conectando con la placa…","",null);const chip=await es.main();const fw=await firmware(await image(es,chip));
 	// Al actualizar se salta 0x9000-0xDFFF, donde estan los ajustes.
 	const parts=erase?[[0,fw.length]]:[[0,0x9000],[0xE000,fw.length]],tot=parts.reduce((a,[x,y])=>a+y-x,0),done=parts.map(()=>0);say(erase?"Borrando la placa…":"Preparando…","Puede tardar un poco. No desconectes el cable.",null);
 	await es.writeFlash({fileArray:parts.map(([x,y])=>({data:fw.slice(x,y),address:x})),flashMode:"keep",flashFreq:"keep",flashSize:"keep",eraseAll:erase,compress:true,reportProgress:(i,w,t)=>{done[i]=w/t*(parts[i][1]-parts[i][0]);const q=Math.round(done.reduce((a,b)=>a+b)/tot*100);say("Grabando… "+q+" %","No desconectes el cable.",q)}});

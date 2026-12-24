@@ -1,6 +1,7 @@
 #include "web.h"
 #include "port.h"
 #include "net.h"
+#include "modem.h"
 #include "listen.h"
 #include "tls.h"
 #include "esp_http_server.h"
@@ -71,7 +72,7 @@ static esp_err_t update(httpd_req_t* r) {
 static void routes(httpd_handle_t h) {
 	const httpd_uri_t u[] = { {"/panel", HTTP_GET, root, nullptr}, {"/api.php", HTTP_GET, stat, nullptr}, {"/live/stream", HTTP_GET, stream, nullptr}, {"/api/sys", HTTP_GET, sys, nullptr}, {"/api/log", HTTP_GET, logs, nullptr}, {"/api/update", HTTP_POST, update, nullptr} };
 	for (auto& x : u) httpd_register_uri_handler(h, &x);
-	listenStart(h); tlsRegister(h); netRegister(h);
+	listenStart(h); tlsRegister(h); netRegister(h); modemRegister(h);
 }
 void webStart() {
 	temperature_sensor_config_t tc = TEMPERATURE_SENSOR_CONFIG_DEFAULT(10, 80); if (temperature_sensor_install(&tc, &s_ts) == ESP_OK) temperature_sensor_enable(s_ts);

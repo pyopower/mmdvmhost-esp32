@@ -1,0 +1,2 @@
+# ESP32-S3 con PSRAM "octal" (N8R8, N16R8...). Se suma a sdkconfig.defaults.
+CONFIG_SPIRAM_MODE_OCT=y

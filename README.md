@@ -2,9 +2,14 @@
 
 Radio digital de red en una placa ESP32-S3 de pocos euros, manejada desde el navegador del móvil. Sin ordenador, sin Raspberry Pi y sin instalar ninguna aplicación.
 
+Se puede usar de dos maneras:
+
+- **Sin módem: radio de red.** Solo la placa. Escuchas y hablas en DMR, YSF y M17 desde el navegador del móvil. No emite nada por radio ni necesita antena.
+- **Con un módem MMDVM: hotspot completo.** Añades un módem (por ejemplo, un HAT MMDVM de Raspberry Pi) y hablas con tu walkie, como en cualquier hotspot. La radio web sigue disponible. *Esta parte es experimental: falta probarla con un módem real.*
+
 **[Instálalo desde el navegador](https://pyopower.github.io/mmdvmhost-esp32/)**: conectas la placa por USB, rellenas tus datos y listo.
 
-*English: a digital voice network radio (DMR, YSF, M17) on a tiny ESP32-S3 board, used from your phone's browser. [Install it from your browser](https://pyopower.github.io/mmdvmhost-esp32/). The installer and the board's pages are available in English. For licensed radio amateurs only.*
+*English: a digital voice network radio (DMR, YSF, M17) on a tiny ESP32-S3 board, used from your phone's browser. It works on its own, or with an MMDVM modem as a full hotspot for your handheld (experimental). [Install it from your browser](https://pyopower.github.io/mmdvmhost-esp32/). The installer and the board's pages are available in English. For licensed radio amateurs only.*
 
 ![Placa ESP32-S3 Super Mini junto a una moneda de 1 euro, dibujo a escala](img/tamano.svg)
 
@@ -19,7 +24,15 @@ Radio digital de red en una placa ESP32-S3 de pocos euros, manejada desde el nav
 - Buscador único de TG y reflectores, canales guardados y últimos escuchados.
 - Páginas en español e inglés.
 - Instalador web, asistente de primer arranque desde el móvil y actualización por WiFi.
-- MMDVMHost multimodo dentro de la placa, para conectar un módem (ver más abajo).
+- Hotspot con un módem MMDVM: une tu walkie con la red elegida (ver más abajo).
+
+## Cómo se ve
+
+| La radio, en el móvil | El panel del hotspot, de Esteban HP3ICC |
+|---|---|
+| <img src="img/radio.png" width="230" alt="Radio web: canal elegido, últimos escuchados y botón para encenderla"> | <img src="img/panel.png" width="520" alt="Panel con el estado del hotspot, los modos, las últimas estaciones y la actividad por radio"> |
+
+*Capturas con indicativos y datos inventados.*
 
 ## Estado
 
@@ -30,17 +43,32 @@ Radio digital de red en una placa ESP32-S3 de pocos euros, manejada desde el nav
 | Hablar en BrandMeister y TGIF | Sin probar en la red real |
 | M17 | Probado solo contra un reflector de pruebas |
 | iPhone | Sin probar |
-| Módem MMDVM | Sin probar, y **todavía no unido a las redes** |
+| Módem MMDVM en DMR, YSF y M17 | Probado con un módem simulado; **falta probarlo con uno real** |
+| D-Star, P25, NXDN y POCSAG | Todavía sin red con la que unirlos |
 
-## Qué necesitas
+## Qué placa sirve
 
-Una placa **ESP32-S3 con al menos 4 MB de flash y 2 MB de PSRAM (quad)**. Se desarrolla con una ESP32-S3 Super Mini (chip ESP32-S3FH4R2), por ejemplo [esta de AliExpress](https://www.aliexpress.com/item/1005006835920531.html). Es solo un ejemplo: no tenemos relación con el vendedor, y conviene comprobar que la variante elegida sea la S3. Las placas con PSRAM octal (8 MB) necesitan cambiar `CONFIG_SPIRAM_MODE_QUAD` por `CONFIG_SPIRAM_MODE_OCT` y compilar.
+Hace falta un **ESP32-S3 con PSRAM**. Fíjate en las letras del modelo: `N` es la flash y `R` la PSRAM, en MB. El instalador reconoce la placa y graba el fichero que le toca, o avisa si no sirve.
+
+| Placa | ¿Sirve? | Notas |
+|---|---|---|
+| **ESP32-S3 Super Mini** (chip ESP32-S3FH4R2) | ✅ **Recomendada** | Es la que usamos y en la que está probado todo |
+| Otras ESP32-S3 con **R2** (N4R2, N8R2, N16R2) | ✅ Debería | Mismo fichero que la Super Mini; sin probar |
+| ESP32-S3 con **R8** (N4R8, N8R8, N16R8) | ✅ Debería | Fichero propio, terminado en `-r8`; compila, pero sin probar en placa |
+| ESP32-S3 **sin R** (N4, N8, N16) | ❌ No | Sin PSRAM no hay memoria suficiente |
+| ESP32 clásico (WROOM, WROVER) | ❌ No | Otro chip y sin USB propio; no hay versión |
+| ESP32-S2, C3, C6, H2 | ❌ No | Un solo núcleo principal y poca memoria; algunos ni siquiera tienen WiFi |
+| ESP8266 | ❌ No | Muy poca memoria |
+
+Con más de 4 MB de flash funciona igual, pero solo se usan los primeros 4 MB.
+
+Un ejemplo de Super Mini es [esta de AliExpress](https://www.aliexpress.com/item/1005006835920531.html). No tenemos relación con el vendedor; comprueba que la variante elegida sea la S3.
 
 ## Instalar
 
 **Desde el navegador (recomendado).** Con Chrome o Edge en un ordenador, abre el [instalador](https://pyopower.github.io/mmdvmhost-esp32/), conecta la placa por USB y rellena indicativo, DMR ID, contraseñas de las redes y WiFi. Graba la placa, la configura y te dice qué dirección abrir. Tus datos van a la placa por el cable, no a internet. También sirve para actualizar sin perder los ajustes.
 
-**A mano.** Descarga `mmdvmhost-esp32-completo.bin` de Releases y grábalo con [esptool](https://github.com/espressif/esptool). **Borra todo lo que hubiera en la placa:**
+**A mano.** Descarga de Releases `mmdvmhost-esp32-completo.bin`, o `mmdvmhost-esp32-r8-completo.bin` si tu placa es R8, y grábalo con [esptool](https://github.com/espressif/esptool). **Borra todo lo que hubiera en la placa:**
 
 ```
 pip install esptool
@@ -58,11 +86,11 @@ Si la placa no aparece, mantén pulsado BOOT mientras la enchufas.
 
 No abras la placa a internet: está pensada para tu red de casa.
 
-**Actualizar:** en Ajustes, con el fichero `mmdvmhost-esp32.bin` (no el completo). Conserva los ajustes.
+**Actualizar:** en Ajustes, con el fichero `mmdvmhost-esp32.bin`, o `mmdvmhost-esp32-r8.bin` si es R8 (no el completo). Conserva los ajustes.
 
 ## Conectar un módem MMDVM
 
-> Experimental: el código está, pero no se ha probado con un módem real. Hoy la radio web y el módem van por separado: **lo que recibe el módem todavía no sale a las redes, ni al revés.**
+> Experimental: la unión con las redes está probada con un módem simulado, no con uno real. Si lo pruebas, cuéntalo en Issues.
 
 Son tres cables de señal y la alimentación. TX va siempre con RX, cruzados:
 
@@ -78,27 +106,22 @@ Son tres cables de señal y la alimentación. TX va siempre con RX, cruzados:
 - Comprueba en la documentación de tu módem qué tensión necesita antes de darle corriente.
 - Conecta la antena antes de encenderlo.
 
-El firmware viene sin módem (`Protocol=null`). Para usarlo, cambia `data/MMDVM.ini`, compila, borra la placa y graba la imagen completa (como en Instalar; si no la borras, sigue usando la configuración anterior):
+Después, en **Ajustes, Módem de radio**, marca que tienes un módem y pon la frecuencia (una permitida en tu país) y el código de color. En "Ajuste fino y pines" están la corrección de frecuencia, la potencia y los pines, por si prefieres otros. Al guardar, la placa se reinicia y ahí mismo verás si el módem contesta.
 
-```ini
-[Info]
-RXFrequency=433000000
-TXFrequency=433000000
+Cómo funciona:
 
-[Modem]
-Protocol=uart
-UARTPort=uart1:1,2
-UARTSpeed=115200
-```
-
-`UARTPort` es `uart1:TX,RX`, por si prefieres otros pines. Pon tu indicativo, tu ID y una frecuencia permitida en tu país, y revisa las secciones `[Info]` y `[Modem]` según tu módem.
+- El walkie habla por **la red elegida en la radio web**, y oye lo que llega de ella. Una red cada vez: con una red DMR elegida, el walkie debe estar en DMR.
+- En DMR, al pulsar en otro TG desde el walkie se cambia a ese TG. El navegador sigue hablando en el suyo.
+- De fábrica **solo entra tu propio indicativo o DMR ID**. Se puede abrir a otros en el mismo apartado.
+- Lo que dices desde el navegador va a la red, no a la radio.
 
 ## Compilar
 
 Solo hace falta Docker:
 
 ```
-./compilar.sh
+./compilar.sh       # Super Mini y demás placas R2
+./compilar.sh r8    # placas R8
 ```
 
 La parte de voz del navegador ya viene compilada. Para rehacerla: `web/compilar.sh`.

@@ -1,6 +1,7 @@
 #include "port.h"
 #include "web.h"
 #include "net.h"
+#include "modem.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
@@ -21,8 +22,9 @@ esp_err_t otaFrom(const char*);
 extern const char ini_a[] asm("_binary_MMDVM_ini_start"), ini_b[] asm("_binary_MMDVM_ini_end");
 static TaskHandle_t s_host;
 static void hostTask(void*) {
-	char a0[] = "MMDVMHost", a1[] = "/data/MMDVM.ini"; char* av[] = { a0, a1, nullptr };
-	int r = mmdvmhost_main(2, av); printf("### MMDVMHost ha terminado: %d\n", r); s_host = nullptr; vTaskDelete(nullptr);
+	char a0[] = "MMDVMHost", a1[24]; char* av[] = { a0, a1, nullptr }; strlcpy(a1, modemIni(), sizeof a1);
+	int r; do { r = mmdvmhost_main(2, av); printf("### MMDVMHost ha terminado: %d\n", r); vTaskDelay(pdMS_TO_TICKS(10000)); } while (modemOn());      // con modem se reintenta: puede estar sin enchufar
+	s_host = nullptr; vTaskDelete(nullptr);
 }
 extern "C" void app_main() {
 	setvbuf(stdout, nullptr, _IOLBF, 256);
@@ -30,7 +32,7 @@ extern "C" void app_main() {
 	esp_vfs_littlefs_conf_t f = {}; f.base_path = "/data"; f.partition_label = "storage"; f.format_if_mount_failed = true; ESP_ERROR_CHECK(esp_vfs_littlefs_register(&f));
 	struct stat st; if (stat("/data/MMDVM.ini", &st) != 0) { FILE* o = fopen("/data/MMDVM.ini", "w"); fwrite(ini_a, 1, ini_b - ini_a, o); fclose(o); }
 	ESP_ERROR_CHECK(esp_netif_init()); ESP_ERROR_CHECK(esp_event_loop_create_default());
-	netStart(); webStart();
+	netStart(); modemInit(); webStart();
 	xTaskCreatePinnedToCore(hostTask, "mmdvmhost", 24576, nullptr, 10, &s_host, 1);
 	volatile bool never = false; char tmp[8]; if (never) { lookupId(1, tmp, sizeof tmp); otaFrom("https://localhost/"); }
 	bool valid = false; uint32_t idle0 = 0, idle1 = 0; int64_t t0 = esp_timer_get_time();

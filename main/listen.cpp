@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "listen.h"
 #include "net.h"
+#include "modem.h"
 #include "port.h"
 #include "M17.h"
 #include "DMREmbeddedData.h"
@@ -76,6 +77,16 @@ struct Rec { uint32_t n; uint8_t d[250][33]; }; static Rec* s_rec;
 static void rec(int w, const uint8_t* v) { if (!s_rec) return; Rec& r = s_rec[w]; if (!v) r.n = 0; else if (r.n < 250) memcpy(r.d[r.n++], v, 33); }
 struct TxMsg { uint8_t op, d[120]; };      // 1 empieza, 2 voz, 3 termina, 4 trama final de YSF para cuando termine
 static QueueHandle_t s_txq; static std::atomic<bool> s_busy{false}, s_txOn{false}; static std::atomic<uint32_t> s_tg{0}; static std::atomic<unsigned> s_txLen{33}; static std::atomic<int> s_txFd{-1};
+// Tramas DMR como las quieren las redes y MMDVMHost, siempre por el slot 2.
+struct Hbp {
+	uint8_t k = 0, q = 0; uint32_t id = 0, from = 0, to = 0; bool pv = false; CDMREmbeddedData e;
+	void begin(uint32_t a, uint32_t d, bool p) { k = q = 0; id = esp_random() | 1; from = a; to = d; pv = p; e.setLC(CDMRLC(pv ? FLCO::USER_USER : FLCO::GROUP, from, to)); }
+	void make(uint8_t* p, uint8_t ty, const uint8_t* ambe, uint32_t me) {      // ty: cabecera, final o 0 = voz
+		memset(p, 0, 55); memcpy(p, "DMRD", 4); p[4] = q++; p[5] = from >> 16; p[6] = from >> 8; p[7] = from; p[8] = to >> 16; p[9] = to >> 8; p[10] = to; p[11] = me >> 24; p[12] = me >> 16; p[13] = me >> 8; p[14] = me; memcpy(p + 16, &id, 4); uint8_t* d = p + 20; p[15] = pv ? 0xC0 : 0x80;
+		if (ty) { CDMRLC lc(pv ? FLCO::USER_USER : FLCO::GROUP, from, to); CDMRFullLC full; full.encode(lc, d, ty); CDMRSlotType st; st.setColorCode(1); st.setDataType(ty); st.getData(d); CSync::addDMRDataSync(d, false); p[15] |= 0x20 | ty; }
+		else { memcpy(d, ambe, 33); if (k == 0) { CSync::addDMRAudioSync(d, false); p[15] |= 0x10; } else { CDMREMB m; m.setColorCode(1); m.setPI(false); m.setLCSS(e.getData(d, k)); m.getData(d); p[15] |= k; } k = (k + 1) % 6; }
+	}
+};
 struct Session {
 	Net n; int fd = -1; sockaddr_in to = {}; uint32_t gen;
 	int64_t lastTx = 0, lastRx = 0, lastVoice = 0; int step = 0; unsigned fails = 0;
@@ -85,8 +96,8 @@ struct Session {
 	const char* mode() const { return n.kind == M17K ? "M17" : n.kind == YSFK ? "YSF" : "DMR"; }
 	void tx(const void* d, size_t l) { sendto(fd, d, l, 0, (sockaddr*)&to, sizeof to); lastTx = ms(); }
 	void event() { char b[200]; int l = snprintf(b, sizeof b, "{\"on\":%s,\"mode\":\"%s\",\"src\":\"%s\",\"dst\":\"%s\",\"ta\":\"%s\"}", on ? "true" : "false", mode(), src.c_str(), dst.c_str(), ta.c_str()); if (l < (int)sizeof b) push(true, b, l); }
-	void start(uint32_t id, const std::string& a, const std::string& b) { stop(); on = true; rec(1, nullptr); sid = id; src = a; dst = b; ta.clear(); emb.reset(); lastVoice = ms(); netActivity(mode(), dmr() ? 2 : 0, src.c_str(), dst.c_str(), nullptr, true); event(); }
-	void stop() { if (!on) return; on = false; netActivity(mode(), dmr() ? 2 : 0, "", "", nullptr, false); event(); }
+	void start(uint32_t id, const std::string& a, const std::string& b) { stop(); on = true; rec(1, nullptr); sid = id; src = a; dst = b; ta.clear(); emb.reset(); lastVoice = ms(); act(src.c_str(), dst.c_str(), nullptr, true); event(); }
+	void stop() { if (!on) return; on = false; if (out) { out = false; outF(DT_TERMINATOR_WITH_LC, nullptr); } act("", "", nullptr, false); event(); }
 	void voice(const uint8_t* d, size_t l) { uint8_t b[160]; if (dmr()) rec(1, d); b[0] = dmr() ? DMRK : n.kind; memcpy(b + 1, d, l); push(false, b, l + 1); lastVoice = ms(); }
 	bool open() {
 		addrinfo h = {}, *r = nullptr; h.ai_family = AF_INET; h.ai_socktype = SOCK_DGRAM; if (getaddrinfo(n.host, nullptr, &h, &r) != 0 || !r) return false;
@@ -112,17 +123,17 @@ struct Session {
 	void id4(uint8_t* p) { p[0] = n.id >> 24; p[1] = n.id >> 16; p[2] = n.id >> 8; p[3] = n.id; }
 	static void le4(uint8_t* p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
 	void rw(unsigned type, const uint8_t* p, unsigned l) { uint8_t b[96] = {}; memcpy(b, "REWIND01", 8); b[8] = type; b[9] = type >> 8; bool rt = type >= 0x0910 && type <= 0x0927; b[10] = type >= 0x0910 && type <= 0x0920; le4(b + 12, rt ? ++rtSeq : ++seq); b[16] = l; if (l) memcpy(b + 18, p, l); tx(b, 18 + l); }
-	void addTA(const uint8_t* lc) { int k = (lc[0] & 0x3f) - 4; if (k < 0 || k > 3) return; if (k == 0) alias.reset(); if (alias.add(k, lc + 2, 7)) { std::string t = clean((const char*)alias.get(), 31); if (t != ta) { ta = t; netActivity(mode(), 2, "", "", ta.c_str(), true); event(); } } }
+	void addTA(const uint8_t* lc) { int k = (lc[0] & 0x3f) - 4; if (k < 0 || k > 3) return; if (k == 0) alias.reset(); if (alias.add(k, lc + 2, 7)) { std::string t = clean((const char*)alias.get(), 31); if (t != ta) { ta = t; act("", "", ta.c_str(), true); event(); } } }
 	void rxODTP(uint8_t* b, int l) {
-		if (l < 18 || memcmp(b, "REWIND01", 8)) return; unsigned ty = b[8] | b[9] << 8, len = b[16] | b[17] << 8; uint8_t* p = b + 18; if (len > unsigned(l - 18) || (talking && ty >= 0x0910)) return;
+		if (l < 18 || memcmp(b, "REWIND01", 8)) return; unsigned ty = b[8] | b[9] << 8, len = b[16] | b[17] << 8; uint8_t* p = b + 18; if (len > unsigned(l - 18) || ((talking || rf) && ty >= 0x0910)) return;
 		if (ty == 0x0002) {              // reto; el segundo sin haber entrado es que no acepta la clave
 			in = false; if (asked) { s_link = 3; printf("### escucha: %s rechaza (ODTP)\n", n.name); asked = false; lastTx = ms(); fails = 4; return; }
 			uint8_t t[128], h[32]; size_t k = strlen(n.pass); if (len > 64) return; memcpy(t, p, len); memcpy(t + len, n.pass, k); mbedtls_sha256(t, len + k, h, 0); asked = true; rw(0x0003, h, 32);
 		} else if (ty == 0x0000) { if (in) return; in = true; asked = false; s_good = gen; up(); uint8_t s[8]; le4(s, 7); le4(s + 4, n.tg); rw(0x0901, s, 8); if (priv()) { le4(s, 5); le4(s + 4, person()); rw(0x0901, s, 8); } printf("### escucha: ODTP suscrito al TG %u\n", (unsigned)n.tg); }
 		else if (ty == 0x0001) { in = false; asked = false; stop(); s_link = 1; }
-		else if (ty == 0x0911 && len >= 9) { uint32_t d = p[3] << 16 | p[4] << 8 | p[5], a = p[6] << 16 | p[7] << 8 | p[8]; bool pv = (p[0] & 0x3f) == 3; if ((pv ? !(priv() && d == person()) : d != n.tg) || (on && sid == a)) return; start(a, std::to_string(a), "TG " + std::to_string(d)); alias.reset(); }
-		else if (ty == 0x0928 && len >= 12) { uint32_t a = p[4] | p[5] << 8 | p[6] << 16, d = p[8] | p[9] << 8 | p[10] << 16; if (d != n.tg && !(priv() && d == person())) return; if (!on || sid != a) { start(a, std::to_string(a), "TG " + std::to_string(d)); alias.reset(); } if (len >= 22 && ta.empty()) { ta = clean((char*)p + 12, 10); if (!ta.empty()) { netActivity(mode(), 2, "", "", ta.c_str(), true); event(); } } }
-		else if (ty == 0x0920 && len >= 27) { if (!on) start(0, "?", "TG " + std::to_string(n.tg)); uint8_t v[33] = {}; memcpy(v, p, 13); v[13] = p[13] & 0xF0; v[19] = p[13] & 0x0F; memcpy(v + 20, p + 14, 13); voice(v, 33); }
+		else if (ty == 0x0911 && len >= 9) { uint32_t d = p[3] << 16 | p[4] << 8 | p[5], a = p[6] << 16 | p[7] << 8 | p[8]; bool pv = (p[0] & 0x3f) == 3; if ((pv ? !(priv() && d == person()) : d != n.tg) || (on && sid == a)) return; start(a, std::to_string(a), "TG " + std::to_string(d)); alias.reset(); outBegin(a, d); }
+		else if (ty == 0x0928 && len >= 12) { uint32_t a = p[4] | p[5] << 8 | p[6] << 16, d = p[8] | p[9] << 8 | p[10] << 16; if (d != n.tg && !(priv() && d == person())) return; if (!on || sid != a) { start(a, std::to_string(a), "TG " + std::to_string(d)); alias.reset(); outBegin(a, d); } if (len >= 22 && ta.empty()) { ta = clean((char*)p + 12, 10); if (!ta.empty()) { act("", "", ta.c_str(), true); event(); } } }
+		else if (ty == 0x0920 && len >= 27) { if (!on) start(0, "?", "TG " + std::to_string(n.tg)); uint8_t v[33] = {}; memcpy(v, p, 13); v[13] = p[13] & 0xF0; v[19] = p[13] & 0x0F; memcpy(v + 20, p + 14, 13); if (out) outF(0, v); voice(v, 33); }
 		else if (ty == 0x0927 && len >= 9 && on) addTA(p);
 		else if (ty == 0x0912) stop();
 	}
@@ -130,11 +141,11 @@ struct Session {
 	void rxM17(uint8_t* b, int l) {
 		if (l == 4 && !memcmp(b, "ACKN", 4)) up(); else if (l == 4 && !memcmp(b, "NACK", 4)) s_link = 3;
 		else if (l == 10 && !memcmp(b, "PING", 4)) { std::string c = std::string(n.call) + "        "; memcpy(b, "PONG", 4); M17::encodeCallsign(c.substr(0, 8) + "L", b + 4); tx(b, 10); up(); }
-		else if (l == 54 && !memcmp(b, "M17 ", 4)) { if (talking) return; M17::Stream s; if (!M17::parse(b, l, s)) return; if (!on && !s.last) start(s.sid, clean(s.src.c_str(), 12), clean(s.dst.c_str(), 12)); if (!on || s.sid != sid) return; uint8_t v[18]; memcpy(v, b + 18, 2); memcpy(v + 2, b + 36, 16); voice(v, 18); if (s.last) stop(); }
+		else if (l == 54 && !memcmp(b, "M17 ", 4)) { if (talking || rf) return; M17::Stream s; if (!M17::parse(b, l, s)) return; if (!on && !s.last) start(s.sid, clean(s.src.c_str(), 12), clean(s.dst.c_str(), 12)); if (!on || s.sid != sid) return; toRf(b, 54); uint8_t v[18]; memcpy(v, b + 18, 2); memcpy(v + 2, b + 36, 16); voice(v, 18); if (s.last) stop(); }
 	}
 	void rxYSF(uint8_t* b, int l) {
 		if (!memcmp(b, "YSFP", 4)) up();
-		else if (l == 155 && !memcmp(b, "YSFD", 4) && !talking) { std::string a = clean((char*)b + 14, 10); bool eot = b[34] & 1; if (!on && !eot) start(0, a, clean((char*)b + 24, 10)); if (!on || a != src) return; voice(b + 35, 120); if (eot) stop(); }
+		else if (l == 155 && !memcmp(b, "YSFD", 4) && !talking && !rf) { std::string a = clean((char*)b + 14, 10); bool eot = b[34] & 1; if (!on && !eot) start(0, a, clean((char*)b + 24, 10)); if (!on || a != src) return; toRf(b, 155); voice(b + 35, 120); if (eot) stop(); }
 	}
 	void rxDMR(uint8_t* b, int l) {
 		uint8_t o[320];
@@ -146,36 +157,63 @@ struct Session {
 			else if (step == 3) { if (n.opt[0]) { memcpy(o, "RPTO", 4); id4(o + 4); size_t p = strlen(n.opt); memcpy(o + 8, n.opt, p); step = 4; tx(o, 8 + p); } else { step = 5; up(); } }
 			else if (step == 4) { step = 5; up(); }
 		}
-		else if (l >= 53 && !memcmp(b, "DMRD", 4) && step >= 4 && !talking) {
-			uint8_t f = b[15]; if (n.tg && ((f & 0x40) || uint32_t(b[8] << 16 | b[9] << 8 | b[10]) != n.tg)) return; uint32_t a = b[5] << 16 | b[6] << 8 | b[7], d = b[8] << 16 | b[9] << 8 | b[10], id = b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]; const uint8_t* v = b + 20;
+		else if (l >= 53 && !memcmp(b, "DMRD", 4) && step >= 4 && !talking && !rf) {
+			uint8_t f = b[15]; { uint32_t d = b[8] << 16 | b[9] << 8 | b[10]; if (n.tg && ((f & 0x40) ? !rfSrc || d != rfSrc : d != n.tg)) return; } uint32_t a = b[5] << 16 | b[6] << 8 | b[7], d = b[8] << 16 | b[9] << 8 | b[10], id = b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]; const uint8_t* v = b + 20; b[15] |= 0x80; if (!on || id == sid) toRf(b, l);
 			if (f & 0x20) { if ((f & 15) == 2 && on && id == sid) stop(); return; }
 			if (!on) start(id, std::to_string(a), ((f & 0x40) ? "" : "TG ") + std::to_string(d)); if (id != sid) return;
 			voice(v, 33);
 			if (!(f & 0x10)) { CDMREMB e; e.putData(v); if (emb.addData(v, e.getLCSS()) && emb.isValid()) { uint8_t r[9]; if (emb.getRawData(r)) addTA(r); emb.reset(); } }
 		}
 	}
+	// ---- radio: con un modem configurado hace de pasarela de MMDVMHost por los puertos internos
+	int rs = -1; sockaddr_in rto = {}; bool rf = false, out = false; uint32_t home = 0, rfSrc = 0; Hbp ho;
+	void rOpen() {
+		home = n.tg; if (!modemOn()) return; int lp = dmr() ? 62031 : n.kind == YSFK ? 4200 : 17010, rp = dmr() ? 62032 : n.kind == YSFK ? 3200 : 17011; sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); rto = a; a.sin_port = htons(lp); rto.sin_port = htons(rp);
+		rs = socket(AF_INET, SOCK_DGRAM, 0); if (rs >= 0 && bind(rs, (sockaddr*)&a, sizeof a) != 0) { ::close(rs); rs = -1; } if (rs < 0) printf("### modem: no puedo unir la red\n");
+	}
+	void toRf(const uint8_t* d, size_t l) { if (rs >= 0) sendto(rs, d, l, 0, (sockaddr*)&rto, sizeof rto); }
+	void outF(uint8_t ty, const uint8_t* v) { uint8_t p[55]; ho.make(p, ty, v, n.id); toRf(p, sizeof p); }
+	void outBegin(uint32_t a, uint32_t d) { if (rs < 0) return; ho.begin(a, d, d == person()); out = true; for (int i = 0; i < 2; i++) outF(DT_VOICE_LC_HEADER, nullptr); }
+	void act(const char* a, const char* b, const char* t, bool o) { if (rs < 0) netActivity(mode(), dmr() ? 2 : 0, a, b, t, o); }      // con modem ya lo apunta MMDVMHost
+	// Cambiar de TG: lo pide la radio al pulsar en otro, y vuelve al elegido al hablar desde el navegador.
+	void tune(uint32_t d) { if (d == n.tg) return; if (n.kind == ODTPK) { uint8_t s[8]; le4(s, 7); le4(s + 4, n.tg); rw(0x0902, s, 8); le4(s + 4, d); rw(0x0901, s, 8); } printf("### radio: TG %u\n", (unsigned)d); n.tg = d; }
+	void rfEnd() { if (!rf) return; if (n.kind == ODTPK) for (int i = 0; i < 3; i++) { if (i) vTaskDelay(pdMS_TO_TICKS(20)); rw(0x0912, nullptr, 0); } stop(); rf = false; }
+	void rfDMR(uint8_t* b) {
+		uint8_t f = b[15], ty = f & 15; bool pv = f & 0x40, dat = f & 0x20; uint32_t a = b[5] << 16 | b[6] << 8 | b[7], d = b[8] << 16 | b[9] << 8 | b[10], id = b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]; bool raw = n.kind == DMRK, eot = dat && ty == DT_TERMINATOR_WITH_LC, head = dat && ty == DT_VOICE_LC_HEADER;
+		if (!raw && ((pv && !(d == 9990 && strstr(n.host, "brandmeister"))) || (!pv && d == 4000))) return; rfSrc = a;
+		if ((head || !dat) && (!on || id != sid)) {
+			if (n.tg && d != 4000 && (!pv || !raw)) tune(d); start(id, std::to_string(a), (pv ? "" : "TG ") + std::to_string(d)); rf = true;
+			if (!raw) { uint8_t h[12] = {uint8_t(pv ? 3 : 0), 0, 0, b[8], b[9], b[10], b[5], b[6], b[7]}; rw(0x0911, h, 12); }
+		}
+		if (raw) { id4(b + 11); b[15] |= 0x80; tx(b, 55); } else if (!dat) { uint8_t v[27]; pack(v, b + 20); rw(0x0920, v, 27); }
+		if (!dat && on) voice(b + 20, 33); if (eot) rfEnd();
+	}
+	void rfPump() {
+		uint8_t b[200]; int l; while (rs >= 0 && (l = recv(rs, b, sizeof b, MSG_DONTWAIT)) > 0) {
+			if (s_link != 2 || talking || (on && !rf)) continue;
+			if (dmr()) { if (l == 55 && !memcmp(b, "DMRD", 4)) rfDMR(b); }
+			else if (n.kind == YSFK) { if (l != 155 || memcmp(b, "YSFD", 4)) continue; bool e = b[34] & 1; if (!on && e) continue; if (!on) { start(0, clean((char*)b + 14, 10), clean((char*)b + 24, 10)); rf = true; } char c[11]; snprintf(c, sizeof c, "%-10.10s", n.call); memcpy(b + 4, c, 10); tx(b, 155); voice(b + 35, 120); if (e) rfEnd(); }
+			else { if (l != 54 || memcmp(b, "M17 ", 4)) continue; uint16_t c = M17::crc(b, 52); b[52] = c >> 8; b[53] = c; M17::Stream s; if (!M17::parse(b, l, s) || (!on && s.last)) continue; if (!on || s.sid != sid) { start(s.sid, clean(s.src.c_str(), 12), clean(s.dst.c_str(), 12)); rf = true; } tx(b, 54); uint8_t v[18]; memcpy(v, b + 18, 2); memcpy(v + 2, b + 36, 16); voice(v, 18); if (s.last) rfEnd(); }
+		}
+	}
+	static void pack(uint8_t* a, const uint8_t* v) { memcpy(a, v, 13); a[13] = (v[13] & 0xF0) | (v[19] & 0x0F); memcpy(a + 14, v + 20, 13); }
 	uint32_t person() const { return n.id > 16777215 ? n.id / 100 : n.id; }      // el DMR ID sin el sufijo
 	// ---- transmitir: solo con lo que llega de un navegador que mantiene pulsado el PTT
-	bool talking = false; uint8_t txK = 0, txN = 0; uint32_t txId = 0; int64_t txT0 = 0, txLast = 0; CDMREmbeddedData txEmb;
+	bool talking = false; uint8_t txK = 0; uint32_t txId = 0; int64_t txT0 = 0, txLast = 0; Hbp txH;
 	bool priv() const { return n.tg == 9990 && strstr(n.host, "brandmeister"); }                // en BM el eco es llamada privada
-	void hbp(uint8_t ty, const uint8_t* ambe) {      // ty: cabecera, final o 0 = voz
-		uint32_t from = person(); uint8_t p[55] = {}; memcpy(p, "DMRD", 4); p[4] = txN++; p[5] = from >> 16; p[6] = from >> 8; p[7] = from; p[8] = n.tg >> 16; p[9] = n.tg >> 8; p[10] = n.tg; id4(p + 11); memcpy(p + 16, &txId, 4); uint8_t* d = p + 20; p[15] = priv() ? 0xC0 : 0x80;
-		if (ty) { CDMRLC lc(priv() ? FLCO::USER_USER : FLCO::GROUP, from, n.tg); CDMRFullLC full; full.encode(lc, d, ty); CDMRSlotType st; st.setColorCode(1); st.setDataType(ty); st.getData(d); CSync::addDMRDataSync(d, false); p[15] |= 0x20 | ty; }
-		else { memcpy(d, ambe, 33); if (txK == 0) { CSync::addDMRAudioSync(d, false); p[15] |= 0x10; } else { CDMREMB m; m.setColorCode(1); m.setPI(false); m.setLCSS(txEmb.getData(d, txK)); m.getData(d); p[15] |= txK; } txK = (txK + 1) % 6; }
-		tx(p, sizeof p);
-	}
+	void hbp(uint8_t ty, const uint8_t* ambe) { uint8_t p[55]; txH.make(p, ty, ambe, n.id); tx(p, sizeof p); }
 	uint16_t txFn = 0; bool hasEnd = false; uint8_t endF[120];
 	void m17(const uint8_t* v, bool last) { uint8_t b[M17::PACKET_LENGTH]; M17::build(b, uint16_t(txId), n.call, "@ALL", txFn, last, v); txFn = (txFn + 1) & 0x7FFF; tx(b, sizeof b); }
 	void ysf(const uint8_t* v, bool last) { uint8_t b[155] = {}; snprintf((char*)b, 35, "YSFD%-10.10s%-10.10s%-10.10s", n.call, n.call, "ALL"); b[34] = (txK++ & 0x7F) << 1 | last; memcpy(b + 35, v, 120); tx(b, 155); }
 	void txBegin() {
-		if (talking || on || s_link != 2 || (dmr() && !n.tg)) return; if (!dmr()) { talking = true; txK = 0; txFn = 0; txId = esp_random(); txT0 = txLast = ms(); hasEnd = false; netActivity(mode(), 0, n.call, n.kind == M17K ? "@ALL" : "ALL", nullptr, true); printf("### PTT: %s\n", n.name); return; }
-		talking = true; rec(0, nullptr); txK = txN = 0; txId = esp_random() | 1; txT0 = txLast = ms(); uint32_t f = person(); txEmb.setLC(CDMRLC(priv() ? FLCO::USER_USER : FLCO::GROUP, f, n.tg));
+		if (talking || on || s_link != 2 || (dmr() && !n.tg)) return; if (dmr() && home) tune(home); if (!dmr()) { talking = true; txK = 0; txFn = 0; txId = esp_random(); txT0 = txLast = ms(); hasEnd = false; netActivity(mode(), 0, n.call, n.kind == M17K ? "@ALL" : "ALL", nullptr, true); printf("### PTT: %s\n", n.name); return; }
+		talking = true; rec(0, nullptr); txT0 = txLast = ms(); uint32_t f = person(); txH.begin(f, n.tg, priv());
 		if (n.kind == ODTPK) { uint8_t h[12] = {uint8_t(priv() ? 3 : 0), 0, 0, uint8_t(n.tg >> 16), uint8_t(n.tg >> 8), uint8_t(n.tg), uint8_t(f >> 16), uint8_t(f >> 8), uint8_t(f)}; rw(0x0911, h, 12); } else for (int i = 0; i < 2; i++) hbp(DT_VOICE_LC_HEADER, nullptr);
 		netActivity(mode(), 2, std::to_string(f).c_str(), ("TG " + std::to_string(n.tg)).c_str(), nullptr, true); printf("### PTT: TG %u\n", (unsigned)n.tg);
 	}
 	void txVoice(const uint8_t* v) {
 		if (!talking) return; txLast = ms(); if (n.kind == M17K) return m17(v, false); if (n.kind == YSFK) return ysf(v, false); rec(0, v); if (n.kind != ODTPK) return hbp(0, v);
-		uint8_t a[27]; memcpy(a, v, 13); a[13] = (v[13] & 0xF0) | (v[19] & 0x0F); memcpy(a + 14, v + 20, 13); rw(0x0920, a, 27);
+		uint8_t a[27]; pack(a, v); rw(0x0920, a, 27);
 	}
 	void txEnd() {
 		if (!talking) return; talking = false; if (n.kind == M17K) { static const uint8_t q[16] = {1, 0, 9, 0x43, 0x9c, 0xe4, 0x21, 8, 1, 0, 9, 0x43, 0x9c, 0xe4, 0x21, 8}; m17(q, true); } else if (n.kind == YSFK) { if (hasEnd) ysf(endF, true); } else if (n.kind == ODTPK) for (int i = 0; i < 3; i++) { if (i) vTaskDelay(pdMS_TO_TICKS(20)); rw(0x0912, nullptr, 0); } else hbp(DT_TERMINATOR_WITH_LC, nullptr);
@@ -194,11 +232,12 @@ struct Session {
 	}
 	void run() {
 		s_link = 1; if (!open()) { printf("### escucha: no encuentro %s\n", n.host); for (int i = 0; i < 100 && gen == s_gen; i++) vTaskDelay(100); return; }
-		t0 = ms(); s_via = n.kind; s_tg = dmr() ? n.tg : 1; s_txLen = n.kind == M17K ? 16 : n.kind == YSFK ? 120 : 33; xQueueReset(s_txq); hello();
+		t0 = ms(); s_via = n.kind; s_tg = dmr() ? n.tg : 1; s_txLen = n.kind == M17K ? 16 : n.kind == YSFK ? 120 : 33; xQueueReset(s_txq); rOpen(); hello();
 		while (gen == s_gen && netUp()) {
-			uint8_t b[512]; int l = recv(fd, b, sizeof b, 0); int64_t t = ms();
+			if (rs >= 0) { fd_set q; FD_ZERO(&q); FD_SET(fd, &q); FD_SET(rs, &q); timeval w = {0, 20000}; select((fd > rs ? fd : rs) + 1, &q, nullptr, nullptr, &w); rfPump(); }
+			uint8_t b[512]; int l = recv(fd, b, sizeof b, rs >= 0 ? MSG_DONTWAIT : 0); int64_t t = ms();
 			if (l >= 4) { lastRx = t; if (n.kind == M17K) rxM17(b, l); else if (n.kind == YSFK) rxYSF(b, l); else if (n.kind == ODTPK) { heard = true; rxODTP(b, l); } else rxDMR(b, l); }
-			if (on && t - lastVoice > 1500) stop();
+			if (on && t - lastVoice > 1500) { if (rf) rfEnd(); else stop(); }
 			if (s_kick.exchange(false)) kick(); txPump();
 			if (n.kind == M17K) { if (s_link != 2 && t - lastTx > (s_link == 3 ? 30000 : 5000)) hello(); if (s_link == 2 && t - lastRx > 30000) break; }
 			else if (n.kind == YSFK) { if (t - lastTx > 5000) hello(); if (t - lastRx > 60000) break; }
@@ -210,7 +249,7 @@ struct Session {
 			else { if (step >= 5 && t - lastTx > 5000) { uint8_t p[11]; memcpy(p, "RPTPING", 7); id4(p + 7); tx(p, 11); }
 				if (step < 5 && t - lastTx > (fails ? (fails > 3 ? 300000 : 30000) : 10000)) hello(); if (step >= 5 && t - lastRx > 60000) break; }
 		}
-		txEnd(); if (gen != s_gen) xQueueReset(s_q); s_txOn = s_busy = false; s_tg = 0; stop(); bye();
+		txEnd(); rfEnd(); if (gen != s_gen) xQueueReset(s_q); s_txOn = s_busy = false; s_tg = 0; stop(); bye(); if (rs >= 0) ::close(rs);
 	}
 };
 static void listenTask(void*) {

@@ -29,7 +29,7 @@ jobs:
         run: |
           cp web/i18n.js instalador/
           v=$(gh release list --limit 1 --json tagName -q '.[0].tagName')
-          gh release download "$v" -p mmdvmhost-esp32-completo.bin -D instalador
+          gh release download "$v" -p "*-completo.bin" -D instalador
           echo "$v" > instalador/version.txt
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
