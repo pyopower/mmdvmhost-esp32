@@ -9,3 +9,4 @@ void listenRadio();      // con modem: las redes DMR del walkie
 void listenPrefixes();   // reparto de prefijos la primera vez
 void listenOwner(std::string& call, uint32_t& id);
 struct cJSON; bool listenSet(const cJSON* red, int i);      // guarda una red (mismos campos que /api/nets)
+uint32_t listenNxdn();      // NXDN ID del dueno, o 0

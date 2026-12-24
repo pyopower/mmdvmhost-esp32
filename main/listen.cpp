@@ -11,6 +11,11 @@
 #include "DMRSlotType.h"
 #include "DMRDefines.h"
 #include "Sync.h"
+#include "NXDNDefines.h"
+#include "NXDNFACCH1.h"
+#include "NXDNLayer3.h"
+#include "NXDNSACCH.h"
+#include "P25Defines.h"
 #include <cstdio>
 #include "cJSON.h"
 #include "esp_heap_caps.h"
@@ -33,7 +38,8 @@
 extern const char page_a[] asm("_binary_escuchar_html_start"), page_b[] asm("_binary_escuchar_html_end");
 extern const uint8_t js_a[] asm("_binary_voz_js_gz_start"), js_b[] asm("_binary_voz_js_gz_end"), wasm_a[] asm("_binary_voz_wasm_gz_start"), wasm_b[] asm("_binary_voz_wasm_gz_end");
 
-enum Kind : uint8_t { M17K = 1, YSFK = 2, DMRK = 3, ODTPK = 4 };      // ODTP: terminal suscrito a un TG, sin estaticos ni PTT
+enum Kind : uint8_t { M17K = 1, YSFK = 2, DMRK = 3, ODTPK = 4, P25K = 5, NXDNK = 6 };      // ODTP: terminal suscrito a un TG, sin estaticos ni PTT
+static bool isDmr(int k) { return k == DMRK || k == ODTPK; }
 struct Net { char name[24], host[64], call[10], pass[64], opt[64]; uint8_t kind; uint16_t port; uint32_t id, tg; char module; };
 static const int NETS = 16, TMP = 99;                  // TMP: lo marcado en /escuchar, sin guardar
 struct Store { uint32_t magic; int32_t cur; Net n[NETS]; };
@@ -41,13 +47,14 @@ static const uint32_t MAGIC = 0x4D4C5331;
 static Store* s_cfg; static Net s_tmp; static std::atomic<bool> s_kick{false}; static std::atomic<int> s_via{0}; static uint32_t s_fall = 0, s_good = 0; static SemaphoreHandle_t s_m; static std::atomic<uint32_t> s_gen{1};
 // Que red usa el walkie: 0 ninguna, 1 a 9 prefijo (7 = 7000214 es el TG 214 de esa red), DEFR sin prefijo.
 static const uint8_t DEFR = 10; static const int AUX = 4; static const uint32_t PRE = 1000000;
+static uint32_t s_nxid = 0;                             // NXDN ID del dueno, de 16 bits
 static uint8_t s_pre[NETS]; static std::atomic<int> s_rl[NETS];              // s_rl: estado de su conexion para el walkie
 static std::atomic<int> s_link{0};                      // 0 parado, 1 conectando, 2 conectado, 3 rechazado
 static char s_token[33]; struct Cli { int fd = -1; httpd_handle_t h = nullptr; bool operator==(const Cli& o) const { return fd == o.fd && h == o.h; } bool live() const { return fd >= 0 && httpd_ws_get_fd_info(h, fd) == HTTPD_WS_CLIENT_WEBSOCKET; } };
 // Cada red va en su clave (n0..n15): NVS no reescribe lo que no cambia, y asi hay sitio y menos desgaste.
 static void nvsStats(const char* t) { nvs_stats_t q; if (nvs_get_stats(nullptr, &q) == ESP_OK) printf("### ajustes: %s; usadas %u, libres %u, total %u\n", t, (unsigned)q.used_entries, (unsigned)q.available_entries, (unsigned)q.total_entries); }
 // En que TG se habla: el elegido o, en una red con estaticos ("TS2=213;"), el primero de ellos.
-static uint32_t sayTg(const Net& n) { if (n.tg || n.kind < DMRK) return n.tg; const char* p = strstr(n.opt, "TS2"); if (!p) return 0; while (*p && *p != '=') p++; uint32_t v = *p ? strtoul(p + 1, nullptr, 10) : 0; return v <= 16777215 ? v : 0; }
+static uint32_t sayTg(const Net& n) { if (n.tg || !isDmr(n.kind)) return n.tg; const char* p = strstr(n.opt, "TS2"); if (!p) return 0; while (*p && *p != '=') p++; uint32_t v = *p ? strtoul(p + 1, nullptr, 10) : 0; return v <= 16777215 ? v : 0; }
 // Estado de la red elegida. Recien cambiada, hasta que arranca la sesion nueva, es "conectando": lo que haya es de la anterior.
 static std::atomic<uint32_t> s_runGen{0};
 static int linkNow() { return s_runGen == s_gen ? s_link.load() : s_cfg->cur < 0 ? 0 : 1; }
@@ -65,7 +72,7 @@ static bool load() {
 		// El formato viejo se quita cuando esta version ya es firme: si hubiera vuelta atras, la anterior lo necesita.
 		esp_ota_img_states_t st; l = 0; if (nvs_get_blob(h, "nets", nullptr, &l) == ESP_OK && esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK && st == ESP_OTA_IMG_VALID) { nvs_erase_key(h, "nets"); nvs_commit(h); }
 	} else { l = sizeof(Store); old = ok = nvs_get_blob(h, "nets", s_cfg, &l) == ESP_OK && l > 8 && (l - 8) % sizeof(Net) == 0 && s_cfg->magic == MAGIC; }
-	l = sizeof s_pre; if (nvs_get_blob(h, "pre", s_pre, &l) != ESP_OK || l != sizeof s_pre) memset(s_pre, 0, sizeof s_pre);
+	if (nvs_get_u32(h, "nxid", &s_nxid) != ESP_OK) s_nxid = 0; l = sizeof s_pre; if (nvs_get_blob(h, "pre", s_pre, &l) != ESP_OK || l != sizeof s_pre) memset(s_pre, 0, sizeof s_pre);
 	l = sizeof s_tmp; if (nvs_get_blob(h, "tmp", &s_tmp, &l) != ESP_OK || l != sizeof s_tmp) s_tmp = Net(); nvs_close(h); if (old) printf("### redes al formato nuevo: %s\n", save() ? "bien" : "sin sitio"); return ok;
 }
 
@@ -133,8 +140,8 @@ struct Session {
 	int64_t lastTx = 0, lastRx = 0, lastVoice = 0; int step = 0; unsigned fails = 0;
 	bool on = false; uint32_t sid = 0; std::string src, dst, ta; CDMREmbeddedData emb; CDMRTA alias{2};
 	static int64_t ms() { return esp_timer_get_time() / 1000; }
-	bool dmr() const { return n.kind == DMRK || n.kind == ODTPK; } uint32_t seq = 0, rtSeq = 0; bool heard = false, in = false, asked = false; int64_t t0 = 0;
-	const char* mode() const { return n.kind == M17K ? "M17" : n.kind == YSFK ? "YSF" : "DMR"; }
+	bool dmr() const { return isDmr(n.kind); } uint32_t seq = 0, rtSeq = 0; bool heard = false, in = false, asked = false; int64_t t0 = 0;
+	const char* mode() const { return n.kind == M17K ? "M17" : n.kind == YSFK ? "YSF" : n.kind == P25K ? "P25" : n.kind == NXDNK ? "NXDN" : "DMR"; }
 	void tx(const void* d, size_t l) { sendto(fd, d, l, 0, (sockaddr*)&to, sizeof to); lastTx = ms(); }
 	void event() { if (aux >= 0) return; char b[200]; int l = snprintf(b, sizeof b, "{\"on\":%s,\"mode\":\"%s\",\"src\":\"%s\",\"dst\":\"%s\",\"ta\":\"%s\"}", on ? "true" : "false", mode(), src.c_str(), dst.c_str(), ta.c_str()); if (l < (int)sizeof b) push(true, b, l); }
 	void start(uint32_t id, const std::string& a, const std::string& b) { stop(); on = true; if (aux < 0) rec(1, nullptr); sid = id; src = a; dst = b; ta.clear(); emb.reset(); lastVoice = ms(); act(src.c_str(), dst.c_str(), nullptr, true); event(); }
@@ -146,10 +153,14 @@ struct Session {
 		if (connect(fd, (sockaddr*)&to, sizeof to) != 0) { ::close(fd); fd = -1; return false; }   // solo se aceptan datos de ese servidor
 		timeval tv = {0, 20000}; setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); lastRx = ms(); return true;
 	}
+	int64_t lastPoll = 0;      // aparte de lo que se habla: YSF, P25 y NXDN echan a quien no saluda en 60 s
+	void nx17(char op) { char b[18]; snprintf(b, sizeof b, "NXDN%c%-10.10s", op, n.call); b[15] = n.tg >> 8; b[16] = n.tg; tx(b, 17); }
 	void hello() {
-		uint8_t b[320];
+		uint8_t b[320]; lastPoll = ms();
 		if (n.kind == M17K) { std::string c = std::string(n.call) + "        "; c = c.substr(0, 8) + "L"; memcpy(b, "CONN", 4); M17::encodeCallsign(c, b + 4); b[10] = n.module; tx(b, 11); }
 		else if (n.kind == YSFK) { snprintf((char*)b, 15, "YSFP%-10.10s", n.call); tx(b, 14); }
+		else if (n.kind == P25K) { snprintf((char*)b, 12, "%c%-10.10s", 0xF0, n.call); tx(b, 11); }
+		else if (n.kind == NXDNK) nx17('P');
 		else if (n.kind == ODTPK) { le4(b, strstr(n.host, "brandmeister") ? person() : n.id); b[4] = 0x21; memcpy(b + 5, "MMDVM-ESP32", 11); rw(0x0000, b, 16); }
 		else { step = 1; memcpy(b, "RPTL", 4); id4(b + 4); tx(b, 8); }
 	}
@@ -157,6 +168,8 @@ struct Session {
 		uint8_t b[16] = {}; if (fd < 0) return;
 		if (n.kind == M17K) { std::string c = std::string(n.call) + "        "; memcpy(b, "DISC", 4); M17::encodeCallsign(c.substr(0, 8) + "L", b + 4); tx(b, 10); }
 		else if (n.kind == YSFK) { snprintf((char*)b, 15, "YSFU%-10.10s", n.call); tx(b, 14); }
+		else if (n.kind == P25K) { snprintf((char*)b, 12, "%c%-10.10s", 0xF1, n.call); tx(b, 11); }
+		else if (n.kind == NXDNK) nx17('U');
 		else if (n.kind == ODTPK) rw(0x0001, b, 0);
 		else { memcpy(b, "RPTCL", 5); id4(b + 5); tx(b, 9); }
 		::close(fd); fd = -1;
@@ -188,6 +201,45 @@ struct Session {
 		if (!memcmp(b, "YSFP", 4)) up();
 		else if (l == 155 && !memcmp(b, "YSFD", 4) && !talking && !rf) { std::string a = clean((char*)b + 14, 10); bool eot = b[34] & 1; if (!on && !eot) start(0, a, clean((char*)b + 24, 10)); if (!on || a != src) return; toRf(b, 155); voice(b + 35, 120); if (eot) stop(); }
 	}
+	// ---- P25: la red lleva 18 registros (0x62 a 0x73) de una trama IMBE de 11 bytes, y 0x80 al final. A la web van de tres en tres.
+	uint8_t hv[99]; int hn = 0; uint32_t p25D = 0, uid = 0; bool enc = false; int64_t hT = 0;
+	static int p25Off(int k) { static const uint8_t o[9] = {10, 1, 5, 5, 5, 5, 5, 5, 4}; return o[k % 9]; }
+	void flush() { if (hn && on) voice(hv, hn); hn = 0; }
+	void p25In(const uint8_t* b, int l, bool radio) {
+		int k = b[0] - 0x62; if (k < 0 || k > 17 || l < p25Off(k) + 11) return; int64_t t = ms(); if (t - hT > 1000) { hn = 0; p25D = n.tg; } hT = t;
+		if (k == 3) p25D = b[1] << 16 | b[2] << 8 | b[3]; if (k == 14 && on) enc = b[1] && b[1] != 0x80;      // cifrado: se ve quien habla, sin ruido
+		if (hn > 88) { memmove(hv, hv + 11, 88); hn = 88; } memcpy(hv + hn, b + p25Off(k), 11); hn += 11;
+		if (k == 4) { uint32_t a = b[1] << 16 | b[2] << 8 | b[3]; if (!on || a != sid) { start(a, std::to_string(a), "TG " + std::to_string(p25D)); rf = radio; enc = false; } }
+		if (!on) return; if (enc) { hn = 0; lastVoice = t; } else if (hn >= 33) flush();
+	}
+	void rxP25(uint8_t* b, int l) { if (b[0] == 0xF0) return up(); if (talking || rf) return; if (b[0] >= 0x62 && b[0] <= 0x80) toRf(b, l); if (b[0] == 0x80) { flush(); stop(); } else p25In(b, l, false); }
+	void rec80() { uint8_t b[17] = {0x80}; tx(b, 17); }
+	void p25Tx(const uint8_t* v) {
+		static const uint8_t H[18][3] = {{}, {}, {}, {}, {}, {0xF0, 0x9D, 0x6A}, {0x19, 0xD4, 0x26}, {0xE0, 0xEB, 0x7B}, {}, {}, {}, {}, {}, {}, {0x80, 0, 0}, {0xAC, 0xB8, 0xA4}, {0x9B, 0xDC, 0x75}, {}};
+		uint8_t b[22] = {}; int k = txK, q = k % 9, l = q == 0 ? 22 : q == 1 ? 14 : q == 8 ? 16 : 17; b[0] = 0x62 + k; if (q == 0) { static const uint8_t c[9] = {2, 2, 0x0C, 0x0B, 0x12, 0x64, 0, 0, 0x80}; memcpy(b + 1, c, 9); } else if (q == 8) b[3] = 2; else b[l - 1] = 2;
+		if (q > 1 && q < 8) memcpy(b + 1, H[k], 3); if (k == 3 || k == 4) { uint32_t i = k == 3 ? n.tg : uid; b[1] = i >> 16; b[2] = i >> 8; b[3] = i; } memcpy(b + p25Off(k), v, 11); tx(b, l); txK = (k + 1) % 18;
+	}
+	// ---- NXDN: "NXDND", origen, destino, marcas y 33 bytes: LICH, SACCH y dos mitades de 14 (dos AMBE+2 de 49 bits o un FACCH1).
+	void icom(const uint8_t* d) { uint8_t p[102] = {'I', 'C', 'O', 'M', 1, 1, 8, 0xE0}; p[37] = 0x23; p[38] = (d[0] >> 4 & 3) == NXDN_LICH_USC_SACCH_NS ? 0x1C : 0x10; p[39] = 0x21; memcpy(p + 40, d, 33); toRf(p, sizeof p); }
+	void nxVoice(const uint8_t* d) { int o = d[0] >> 2 & 3; if (enc || o == NXDN_LICH_STEAL_FACCH) lastVoice = ms(); else if (o == NXDN_LICH_STEAL_NONE) voice(d + 5, 28); else voice(d + (o == NXDN_LICH_STEAL_FACCH1_1 ? 19 : 5), 14); }
+	void rxNXDN(uint8_t* b, int l) {
+		if (l == 17 && !memcmp(b, "NXDNP", 5)) return up(); if (l != 43 || memcmp(b, "NXDND", 5) || talking || rf) return;
+		const uint8_t* d = b + 10; int u = d[0] >> 4 & 3, ty = d[5] & 0x3F; uint32_t a = b[5] << 8 | b[6], g = b[7] << 8 | b[8]; if (u == NXDN_LICH_USC_UDCH) return; icom(d); bool ns = u == NXDN_LICH_USC_SACCH_NS;
+		if (ns && ty == NXDN_MESSAGE_TYPE_TX_REL) return stop(); if (ns && ty != NXDN_MESSAGE_TYPE_VCALL) return;
+		if (!on || sid != a) { start(a, std::to_string(a), ((b[9] & 1) ? "TG " : "") + std::to_string(g)); enc = false; } if (ns) { enc = d[12] >> 6; lastVoice = ms(); } else nxVoice(d);
+	}
+	// type: 1 cabecera, 8 final, 0 voz; k, que cuarto del mensaje lleva
+	void nxTx(uint8_t type, const uint8_t* v, uint32_t a, unsigned k) {
+		uint8_t b[43] = {'N', 'X', 'D', 'N', 'D'}, *d = b + 10, m[22] = {uint8_t(type ? type : 1), 0, 0x20, uint8_t(a >> 8), uint8_t(a), uint8_t(n.tg >> 8), uint8_t(n.tg)}; memcpy(b + 5, m + 3, 4); b[9] = 1 | (type == 1 ? 4 : type == 8 ? 8 : 0); CNXDNSACCH s; s.setRAN(1);
+		if (type) { d[0] = 0x81; s.setStructure(NXDN_SR_SINGLE); s.setData(SACCH_IDLE); s.getRaw(d + 1); CNXDNFACCH1 f; f.setData(m); f.getRaw(d + 5); f.getRaw(d + 19); }
+		else { d[0] = 0xAC; k &= 3; uint8_t q[3] = {}; CNXDNLayer3 y; y.setData(m, 22); y.encode(q, 18, 18 * k); s.setStructure(3 - k); s.setData(q); s.getRaw(d + 1); memcpy(d + 5, v, 28); }
+		tx(b, 43);
+	}
+	void rfNXDN(uint8_t* d) {
+		int u = d[0] >> 4 & 3, ty = d[5] & 0x3F; if (u == NXDN_LICH_USC_UDCH) return;
+		if (u == NXDN_LICH_USC_SACCH_NS) { uint32_t a = d[8] << 8 | d[9]; if (ty == NXDN_MESSAGE_TYPE_VCALL) { if (!on || a != sid) { start(a, std::to_string(a), "TG " + std::to_string(n.tg)); rf = true; enc = d[12] >> 6; } nxTx(1, nullptr, a, 0); lastVoice = ms(); } else if (ty == NXDN_MESSAGE_TYPE_TX_REL && on) { nxTx(8, nullptr, sid, 0); rfEnd(); } return; }
+		if (!on) return; if ((d[0] >> 2 & 3) == NXDN_LICH_STEAL_NONE) nxTx(0, d + 5, sid, 3 - (d[1] >> 6)); else { uint8_t b[43] = {'N', 'X', 'D', 'N', 'D', uint8_t(sid >> 8), uint8_t(sid), uint8_t(n.tg >> 8), uint8_t(n.tg), 1}; memcpy(b + 10, d, 33); tx(b, 43); } nxVoice(d);
+	}
 	void rxDMR(uint8_t* b, int l) {
 		uint8_t o[320];
 		if (l >= 6 && !memcmp(b, "MSTNAK", 6)) { printf("### escucha: %s rechaza (paso %d)\n", n.name, step); if (step >= 2) (*lk) = 3; step = 0; fails++; lastTx = ms(); stop(); }
@@ -209,7 +261,7 @@ struct Session {
 	// ---- radio: con un modem configurado hace de pasarela de MMDVMHost por los puertos internos
 	int rs = -1; sockaddr_in rto = {}; bool rf = false, out = false; uint32_t home = 0, rfSrc = 0; Hbp ho;
 	void rOpen() {
-		if (!modemOn() || (dmr() && !pre)) return; int lp = dmr() ? 62041 + aux : n.kind == YSFK ? 4200 : 17010, rp = dmr() ? 62032 : n.kind == YSFK ? 3200 : 17011; sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); rto = a; a.sin_port = htons(lp); rto.sin_port = htons(rp);
+		if (!modemOn() || (dmr() && !pre)) return; int lp = dmr() ? 62041 + aux : n.kind == YSFK ? 4200 : n.kind == P25K ? 42020 : n.kind == NXDNK ? 14020 : 17010, rp = dmr() ? 62032 : n.kind == YSFK ? 3200 : n.kind == P25K ? 32010 : n.kind == NXDNK ? 14021 : 17011; sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); rto = a; a.sin_port = htons(lp); rto.sin_port = htons(rp);
 		rs = socket(AF_INET, SOCK_DGRAM, 0); if (rs >= 0 && bind(rs, (sockaddr*)&a, sizeof a) != 0) { ::close(rs); rs = -1; } if (rs < 0) { printf("### modem: no puedo unir la red\n"); return; }
 		byPre = pre < DEFR && !all; if (dmr()) { s_route[pre] = lp; if (all) s_route[DEFR] = lp; }      // all: sin ninguna red sin prefijo, la de la web hace de tal
 	}
@@ -240,6 +292,8 @@ struct Session {
 			if ((*lk) != 2 || talking || (on && !rf)) continue;
 			if (dmr()) { if (l == 55 && !memcmp(b, "DMRD", 4)) rfDMR(b); }
 			else if (n.kind == YSFK) { if (l != 155 || memcmp(b, "YSFD", 4)) continue; bool e = b[34] & 1; if (!on && e) continue; if (!on) { start(0, clean((char*)b + 14, 10), clean((char*)b + 24, 10)); rf = true; } char c[11]; snprintf(c, sizeof c, "%-10.10s", n.call); memcpy(b + 4, c, 10); tx(b, 155); voice(b + 35, 120); if (e) rfEnd(); }
+			else if (n.kind == P25K) { if (l < 14 || b[0] < 0x62 || b[0] > 0x80) continue; if (b[0] == 0x65) { b[1] = n.tg >> 16; b[2] = n.tg >> 8; b[3] = n.tg; } tx(b, l); if (b[0] == 0x80) { flush(); rfEnd(); } else p25In(b, l, true); }      // siempre al TG del reflector elegido
+			else if (n.kind == NXDNK) { if (l == 102 && !memcmp(b, "ICOM", 4)) rfNXDN(b + 40); }
 			else { if (l != 54 || memcmp(b, "M17 ", 4)) continue; if (!memcmp(b + 4 + 2, "\xFF\xFF\xFF\xFF\xFF\xFF", 6)) M17::encodeCallsign(refl, b + 6); uint16_t c = M17::crc(b, 52); b[52] = c >> 8; b[53] = c; M17::Stream s; if (!M17::parse(b, l, s) || (!on && s.last)) continue; if (!on || s.sid != sid) { start(s.sid, clean(s.src.c_str(), 12), clean(s.dst.c_str(), 12)); rf = true; } tx(b, 54); uint8_t v[18]; memcpy(v, b + 18, 2); memcpy(v + 2, b + 36, 16); voice(v, 18); if (s.last) rfEnd(); }
 		}
 	}
@@ -254,17 +308,18 @@ struct Session {
 	void m17(const uint8_t* v, bool last) { uint8_t b[M17::PACKET_LENGTH]; M17::build(b, uint16_t(txId), n.call, refl, txFn, last, v); txFn = (txFn + 1) & 0x7FFF; tx(b, sizeof b); }
 	void ysf(const uint8_t* v, bool last) { uint8_t b[155] = {}; snprintf((char*)b, 35, "YSFD%-10.10s%-10.10s%-10.10s", n.call, n.call, "ALL"); b[34] = (txK++ & 0x7F) << 1 | last; memcpy(b + 35, v, 120); tx(b, 155); }
 	void txBegin() {
-		if (talking || on || (*lk) != 2 || (dmr() && !home)) return; if (n.tg) tune(home); if (!dmr()) { talking = true; txK = 0; txFn = 0; txId = esp_random(); txT0 = txLast = ms(); hasEnd = false; netActivity(mode(), 0, n.call, n.kind == M17K ? refl.c_str() : "ALL", nullptr, true); printf("### PTT: %s\n", n.name); return; }
+		if (talking || on || (*lk) != 2 || (dmr() && !home) || (n.kind >= P25K && !uid)) return; if (n.tg) tune(home); if (!dmr()) { talking = true; txK = 0; txFn = 0; txId = esp_random(); txT0 = txLast = ms(); hasEnd = false;
+			if (n.kind == NXDNK) nxTx(1, nullptr, uid, 0); if (n.kind >= P25K) netActivity(mode(), 0, std::to_string(uid).c_str(), ("TG " + std::to_string(n.tg)).c_str(), nullptr, true); else netActivity(mode(), 0, n.call, n.kind == M17K ? refl.c_str() : "ALL", nullptr, true); printf("### PTT: %s\n", n.name); return; }
 		talking = true; rec(0, nullptr); txT0 = txLast = ms(); uint32_t f = person(); txH.begin(f, home, priv());
 		if (n.kind == ODTPK) { uint8_t h[12] = {uint8_t(priv() ? 3 : 0), 0, 0, uint8_t(home >> 16), uint8_t(home >> 8), uint8_t(home), uint8_t(f >> 16), uint8_t(f >> 8), uint8_t(f)}; rw(0x0911, h, 12); } else for (int i = 0; i < 2; i++) hbp(DT_VOICE_LC_HEADER, nullptr);
 		netActivity(mode(), 2, std::to_string(f).c_str(), ("TG " + std::to_string(home)).c_str(), nullptr, true); printf("### PTT: TG %u\n", (unsigned)home);
 	}
 	void txVoice(const uint8_t* v) {
-		if (!talking) return; txLast = ms(); if (n.kind == M17K) return m17(v, false); if (n.kind == YSFK) return ysf(v, false); rec(0, v); if (n.kind != ODTPK) return hbp(0, v);
+		if (!talking) return; txLast = ms(); if (n.kind == M17K) return m17(v, false); if (n.kind == YSFK) return ysf(v, false); if (n.kind == P25K) { for (int i = 0; i < 3; i++) p25Tx(v + 11 * i); return; } if (n.kind == NXDNK) return nxTx(0, v, uid, txK++); rec(0, v); if (n.kind != ODTPK) return hbp(0, v);
 		uint8_t a[27]; pack(a, v); rw(0x0920, a, 27);
 	}
 	void txEnd() {
-		if (!talking) return; talking = false; if (n.kind == M17K) { static const uint8_t q[16] = {1, 0, 9, 0x43, 0x9c, 0xe4, 0x21, 8, 1, 0, 9, 0x43, 0x9c, 0xe4, 0x21, 8}; m17(q, true); } else if (n.kind == YSFK) { if (hasEnd) ysf(endF, true); } else if (n.kind == ODTPK) for (int i = 0; i < 3; i++) { if (i) vTaskDelay(pdMS_TO_TICKS(20)); rw(0x0912, nullptr, 0); } else hbp(DT_TERMINATOR_WITH_LC, nullptr);
+		if (!talking) return; talking = false; if (n.kind == M17K) { static const uint8_t q[16] = {1, 0, 9, 0x43, 0x9c, 0xe4, 0x21, 8, 1, 0, 9, 0x43, 0x9c, 0xe4, 0x21, 8}; m17(q, true); } else if (n.kind == YSFK) { if (hasEnd) ysf(endF, true); } else if (n.kind == P25K) { while (txK % 9) p25Tx(P25_NULL_IMBE); rec80(); } else if (n.kind == NXDNK) nxTx(8, nullptr, uid, 0); else if (n.kind == ODTPK) for (int i = 0; i < 3; i++) { if (i) vTaskDelay(pdMS_TO_TICKS(20)); rw(0x0912, nullptr, 0); } else hbp(DT_TERMINATOR_WITH_LC, nullptr);
 		netActivity(mode(), dmr() ? 2 : 0, "", "", nullptr, false); printf("### PTT: fin, %d ms\n", (int)(ms() - txT0));
 	}
 	void txPump() {
@@ -280,15 +335,15 @@ struct Session {
 	}
 	void run() {
 		const void* me = this; (*lk) = 1; if (!open()) { if (aux < 0) s_runGen = gen; printf("### escucha: no encuentro %s\n", n.host); for (int i = 0; i < 100 && alive(); i++) vTaskDelay(100); return; }
-		t0 = ms(); home = sayTg(n); if (aux < 0) { s_via = n.kind; s_tg = dmr() ? home : 1; s_txLen = n.kind == M17K ? 16 : n.kind == YSFK ? 120 : 33; xQueueReset(s_txq); s_runGen = gen; } rOpen(); hello();
+		t0 = ms(); home = sayTg(n); if (n.kind == P25K) { std::string c; listenOwner(c, uid); } else if (n.kind == NXDNK) uid = s_nxid; if (aux < 0) { s_via = n.kind; s_tg = dmr() ? home : n.kind >= P25K ? uid : 1; s_txLen = n.kind == M17K ? 16 : n.kind == YSFK ? 120 : n.kind == NXDNK ? 28 : 33; xQueueReset(s_txq); s_runGen = gen; } rOpen(); hello();
 		while (alive() && netUp()) {
 			if (rs >= 0) { fd_set q; FD_ZERO(&q); FD_SET(fd, &q); FD_SET(rs, &q); timeval w = {0, 20000}; select((fd > rs ? fd : rs) + 1, &q, nullptr, nullptr, &w); rfPump(); }
 			uint8_t b[512]; int l = recv(fd, b, sizeof b, rs >= 0 ? MSG_DONTWAIT : 0); int64_t t = ms();
-			if (l >= 4) { lastRx = t; if (n.kind == M17K) rxM17(b, l); else if (n.kind == YSFK) rxYSF(b, l); else if (n.kind == ODTPK) { heard = true; rxODTP(b, l); } else rxDMR(b, l); }
+			if (l >= 4) { lastRx = t; if (n.kind == M17K) rxM17(b, l); else if (n.kind == YSFK) rxYSF(b, l); else if (n.kind == P25K) rxP25(b, l); else if (n.kind == NXDNK) rxNXDN(b, l); else if (n.kind == ODTPK) { heard = true; rxODTP(b, l); } else rxDMR(b, l); }
 			if (on && t - lastVoice > 1500) { if (rf) rfEnd(); else stop(); }
 			if (aux < 0 && s_kick.exchange(false)) kick(); txPump();
 			if (n.kind == M17K) { if ((*lk) != 2 && t - lastTx > ((*lk) == 3 ? 30000 : 5000)) hello(); if ((*lk) == 2 && t - lastRx > 30000) break; }
-			else if (n.kind == YSFK) { if (t - lastTx > 5000) hello(); if (t - lastRx > 60000) break; }
+			else if (n.kind == YSFK || n.kind >= P25K) { if (t - lastPoll > 5000) hello(); if (t - lastRx > 60000) break; }
 			else if (n.kind == ODTPK) {
 				if (!heard && *good != gen && t - t0 > 6000) { *fall = gen; printf("### escucha: %s sin ODTP, conexion normal\n", n.name); break; }
 				if (asked && !in && t - lastRx > 5000) (*lk) = 3;                     // BM calla si no le gusta el ID o la clave
@@ -302,10 +357,10 @@ struct Session {
 };
 // ---- que redes DMR lleva cada tarea del walkie. Una por servidor, y no la que ya tiene abierta la web: no admiten dos veces el mismo ID.
 static Net* webNet() { int c = s_cfg->cur; return c == TMP ? &s_tmp : c >= 0 && c < NETS ? &s_cfg->n[c] : nullptr; }
-static bool usable(int i) { return s_pre[i] && s_cfg->n[i].kind >= DMRK; }
+static bool usable(int i) { return s_pre[i] && isDmr(s_cfg->n[i].kind); }
 static int auxNet(int k) {      // con s_m cogido
 	if (!modemOn()) return -1; Net* w = webNet();
-	for (int i = 0; i < NETS; i++) { if (!usable(i) || (w && w->kind >= DMRK && !strcmp(w->host, s_cfg->n[i].host))) continue; bool dup = false; for (int q = 0; q < i; q++) dup |= usable(q) && !strcmp(s_cfg->n[q].host, s_cfg->n[i].host); if (!dup && k-- == 0) return i; } return -1;
+	for (int i = 0; i < NETS; i++) { if (!usable(i) || (w && isDmr(w->kind) && !strcmp(w->host, s_cfg->n[i].host))) continue; bool dup = false; for (int q = 0; q < i; q++) dup |= usable(q) && !strcmp(s_cfg->n[q].host, s_cfg->n[i].host); if (!dup && k-- == 0) return i; } return -1;
 }
 static Net s_auxN[AUX]; static int s_auxI[AUX]; static uint8_t s_auxP[AUX]; static std::atomic<bool> s_auxOn[AUX];
 static bool auxSame(int k, const Net&) { xSemaphoreTake(s_m, portMAX_DELAY); int i = auxNet(k); bool ok = i >= 0 && i == s_auxI[k] && s_pre[i] == s_auxP[k] && !memcmp(&s_cfg->n[i], &s_auxN[k], sizeof(Net)); xSemaphoreGive(s_m); return ok; }
@@ -336,7 +391,7 @@ static esp_err_t ws(httpd_req_t* r) { uint8_t b[160]; httpd_ws_frame_t f = {}; f
 	if (e == ESP_OK && f.type == HTTPD_WS_TYPE_BINARY && f.len == 35 && b[0] == 0xE3) return httpd_ws_send_frame(r, &f);      // prueba del microfono: vuelve tal cual, no sale a ninguna red
 	if (e == ESP_OK && f.type == HTTPD_WS_TYPE_BINARY && f.len >= 2 && b[0] == 0xE4) {
 		int me = httpd_req_to_sockfd(r); const char* no = nullptr; TxMsg q = {}; q.op = b[1];
-		if (q.op == 1) { if (s_txOn && s_txFd != me) no = "Ya habla otro navegador"; else if (s_busy) no = "Canal ocupado"; else if (!s_tg) no = "Elige antes un TG de DMR"; else if (linkNow() != 2) no = "La red no esta conectada";
+		if (q.op == 1) { if (s_txOn && s_txFd != me) no = "Ya habla otro navegador"; else if (s_busy) no = "Canal ocupado"; else if (!s_tg) no = s_via == NXDNK ? "Falta tu NXDN ID: escríbelo en Cambiar" : s_via == P25K ? "Falta tu DMR ID: añade una red DMR en Ajustes" : "Elige antes un TG de DMR"; else if (linkNow() != 2) no = "La red no esta conectada";
 			if (!no) s_txFd = me; else s_txFd.compare_exchange_strong(me, -1);
 			char t[80]; httpd_ws_frame_t a = {}; a.final = true; a.type = HTTPD_WS_TYPE_TEXT; a.payload = (uint8_t*)t; a.len = snprintf(t, sizeof t, "{\"tx\":\"%s\"}", no ? no : "ok"); if (!no) xQueueSend(s_txq, &q, 0); return httpd_ws_send_frame(r, &a); }
 		if (s_txFd != me) return ESP_OK; if ((q.op == 2 || (q.op == 4 && s_txLen == 120)) && f.len == s_txLen + 2) { memcpy(q.d, b + 2, s_txLen); xQueueSend(s_txq, &q, 0); } else if (q.op == 3) { xQueueSend(s_txq, &q, pdMS_TO_TICKS(100)); s_txFd = -1; }
@@ -345,21 +400,21 @@ static esp_err_t ws(httpd_req_t* r) { uint8_t b[160]; httpd_ws_frame_t f = {}; f
 static void jstr(const cJSON* j, const char* k, char* d, size_t n) { const char* s = cJSON_GetStringValue(cJSON_GetObjectItem(j, k)); if (s) strlcpy(d, s, n); }
 static uint32_t jnum(const cJSON* j, const char* k, uint32_t def) { const cJSON* v = cJSON_GetObjectItem(j, k); return cJSON_IsNumber(v) && v->valuedouble >= 0 && v->valuedouble <= 4294967295.0 ? uint32_t(v->valuedouble) : def; }
 static esp_err_t netsGet(httpd_req_t* r) {
-	if (!netAuth(r)) return ESP_OK; cJSON* j = cJSON_CreateObject(); xSemaphoreTake(s_m, portMAX_DELAY); cJSON_AddNumberToObject(j, "cur", s_cfg->cur); cJSON_AddNumberToObject(j, "link", linkNow()); cJSON_AddNumberToObject(j, "via", s_via); { char v[12]; esp_app_get_elf_sha256(v, 9); cJSON_AddStringToObject(j, "ver", v); } cJSON_AddStringToObject(j, "token", s_token); cJSON_AddStringToObject(j, "call", netCall().c_str()); cJSON_AddNumberToObject(j, "max", NETS); cJSON* a = cJSON_AddArrayToObject(j, "nets");
+	if (!netAuth(r)) return ESP_OK; cJSON* j = cJSON_CreateObject(); xSemaphoreTake(s_m, portMAX_DELAY); cJSON_AddNumberToObject(j, "cur", s_cfg->cur); cJSON_AddNumberToObject(j, "link", linkNow()); cJSON_AddNumberToObject(j, "via", s_via); { char v[12]; esp_app_get_elf_sha256(v, 9); cJSON_AddStringToObject(j, "ver", v); } cJSON_AddStringToObject(j, "token", s_token); cJSON_AddStringToObject(j, "call", netCall().c_str()); cJSON_AddNumberToObject(j, "max", NETS); cJSON_AddNumberToObject(j, "nxdn", s_nxid); cJSON* a = cJSON_AddArrayToObject(j, "nets");
 	for (int q = 0; q <= NETS; q++) { int i = q < NETS ? q : TMP; Net& n = q < NETS ? s_cfg->n[q] : s_tmp; if (!n.kind || (i == TMP && s_cfg->cur != TMP)) continue; cJSON* o = cJSON_CreateObject(); cJSON_AddNumberToObject(o, "i", i); cJSON_AddNumberToObject(o, "kind", n.kind); cJSON_AddStringToObject(o, "name", n.name); cJSON_AddStringToObject(o, "host", n.host); cJSON_AddNumberToObject(o, "port", n.port); cJSON_AddStringToObject(o, "call", n.call); cJSON_AddNumberToObject(o, "id", n.id); cJSON_AddNumberToObject(o, "tg", n.tg); cJSON_AddNumberToObject(o, "say", sayTg(n)); if (q < NETS) { cJSON_AddNumberToObject(o, "pre", s_pre[q]); cJSON_AddNumberToObject(o, "rl", s_rl[q]); } cJSON_AddStringToObject(o, "opt", n.opt); char m[2] = {n.module, 0}; cJSON_AddStringToObject(o, "module", m); cJSON_AddBoolToObject(o, "pass", n.pass[0]); cJSON_AddItemToArray(a, o); }
 	xSemaphoreGive(s_m); char* s = cJSON_PrintUnformatted(j); cJSON_Delete(j); httpd_resp_set_type(r, "application/json"); httpd_resp_set_hdr(r, "Cache-Control", "no-store"); esp_err_t e = httpd_resp_sendstr(r, s ? s : "{}"); cJSON_free(s); return e;
 }
 static bool netFrom(const cJSON* j, uint32_t i) {
 		Net x = s_cfg->n[i]; x.kind = jnum(j, "kind", x.kind); jstr(j, "name", x.name, sizeof x.name); jstr(j, "host", x.host, sizeof x.host); jstr(j, "call", x.call, sizeof x.call); jstr(j, "pass", x.pass, sizeof x.pass); jstr(j, "opt", x.opt, sizeof x.opt); if (strcmp(x.opt, s_cfg->n[i].opt)) x.tg = 0; x.port = jnum(j, "port", x.port); x.id = jnum(j, "id", x.id); const char* m = cJSON_GetStringValue(cJSON_GetObjectItem(j, "module")); if (m && *m) x.module = *m;
 		if (x.kind == ODTPK && !x.tg) x.kind = DMRK;
-		if (x.kind > ODTPK || (x.kind && (!x.host[0] || !x.port || !x.call[0] || (x.kind >= DMRK && !x.id) || (x.kind == M17K && (x.module < 'A' || x.module > 'Z'))))) return false;
-		uint32_t p = x.kind >= DMRK ? jnum(j, "pre", s_pre[i]) : 0; if (p > DEFR) return false; bool ch = p != s_pre[i]; if (p) for (int q = 0; q < NETS; q++) if (q != int(i) && s_pre[q] == p) { s_pre[q] = 0; ch = true; }      // cada prefijo, en una sola red
+		if (!isDmr(x.kind)) x.id = 0; if (x.kind >= P25K) x.tg = jnum(j, "tg", x.tg); if (x.kind > NXDNK || (x.kind >= P25K && (!x.tg || x.tg > (x.kind == NXDNK ? 65535u : 16777215u))) || (x.kind && (!x.host[0] || !x.port || !x.call[0] || (isDmr(x.kind) && !x.id) || (x.kind == M17K && (x.module < 'A' || x.module > 'Z'))))) return false;
+		uint32_t p = isDmr(x.kind) ? jnum(j, "pre", s_pre[i]) : 0; if (p > DEFR) return false; bool ch = p != s_pre[i]; if (p) for (int q = 0; q < NETS; q++) if (q != int(i) && s_pre[q] == p) { s_pre[q] = 0; ch = true; }      // cada prefijo, en una sola red
 		s_pre[i] = p; if (ch && !savePre()) return false; s_cfg->n[i] = x; return true;
 }
 // Al estrenar el modem: ADN (o la primera que no sea BM ni TGIF) sin prefijo, BrandMeister 7 y TGIF 8. Solo si nunca se ha elegido.
 void listenPrefixes() {
 	nvs_handle_t h; size_t l = 0; if (nvs_open(netNs(), NVS_READONLY, &h) == ESP_OK) { bool had = nvs_get_blob(h, "pre", nullptr, &l) == ESP_OK; nvs_close(h); if (had) return; } xSemaphoreTake(s_m, portMAX_DELAY); uint8_t used = 0;
-	for (int i = 0; i < NETS; i++) { const Net& n = s_cfg->n[i]; if (n.kind < DMRK) continue; bool b = strstr(n.host, "brandmeister"), t = strstr(n.host, "tgif"); uint8_t bit = b ? 1 : t ? 2 : 4; if (used & bit) continue; used |= bit; s_pre[i] = b ? 7 : t ? 8 : DEFR; }
+	for (int i = 0; i < NETS; i++) { const Net& n = s_cfg->n[i]; if (!isDmr(n.kind)) continue; bool b = strstr(n.host, "brandmeister"), t = strstr(n.host, "tgif"); uint8_t bit = b ? 1 : t ? 2 : 4; if (used & bit) continue; used |= bit; s_pre[i] = b ? 7 : t ? 8 : DEFR; }
 	if (used && !(used & 4)) for (auto& p : s_pre) if (p) { p = DEFR; break; } if (used) savePre(); xSemaphoreGive(s_m);
 }
 bool listenSet(const cJSON* j, int i) { if (i < 0 || i >= NETS) return false; xSemaphoreTake(s_m, portMAX_DELAY); bool ok = netFrom(j, i) && save(); xSemaphoreGive(s_m); s_gen++; return ok; }
@@ -373,14 +428,16 @@ static esp_err_t netsSet(httpd_req_t* r) {
 	if (cJSON_IsObject(tn)) {      // {"from":i,"tg":n} con la cuenta de una red DMR guardada, o un reflector completo
 		Net x = {}; uint32_t f = jnum(tn, "from", NETS);
 		if (f < NETS) { x = s_cfg->n[f]; x.tg = jnum(tn, "tg", 0); ok = (x.kind == DMRK || x.kind == ODTPK) && x.tg > 0 && x.tg <= 16777215; x.kind = ODTPK; x.opt[0] = 0; if (!strstr(x.host, "brandmeister")) snprintf(x.opt, sizeof x.opt, "TS2=%u;", (unsigned)x.tg); }
-		else { x.kind = jnum(tn, "kind", 0); jstr(tn, "host", x.host, sizeof x.host); jstr(tn, "call", x.call, sizeof x.call); x.port = jnum(tn, "port", 0); const char* m = cJSON_GetStringValue(cJSON_GetObjectItem(tn, "module")); x.module = m && *m ? *m : 'A'; ok = (x.kind == M17K || x.kind == YSFK) && x.host[0] && x.port && x.call[0] && x.module >= 'A' && x.module <= 'Z'; }
+		else { x.kind = jnum(tn, "kind", 0); jstr(tn, "host", x.host, sizeof x.host); jstr(tn, "call", x.call, sizeof x.call); x.port = jnum(tn, "port", 0); const char* m = cJSON_GetStringValue(cJSON_GetObjectItem(tn, "module")); x.module = m && *m ? *m : 'A'; x.tg = x.kind >= P25K ? jnum(tn, "tg", 0) : 0; ok = (x.kind == M17K || x.kind == YSFK || ((x.kind == P25K || x.kind == NXDNK) && x.tg && x.tg <= (x.kind == NXDNK ? 65535u : 16777215u))) && x.host[0] && x.port && x.call[0] && x.module >= 'A' && x.module <= 'Z'; }
 		jstr(tn, "name", x.name, sizeof x.name); if (ok) { s_tmp = x; s_cfg->cur = TMP; }
 	}
 	if (cJSON_IsTrue(cJSON_GetObjectItem(j, "keep"))) { int k = 0; while (k < NETS && s_cfg->n[k].kind) k++; ok = s_cfg->cur == TMP && k < NETS; if (ok) { s_cfg->n[k] = s_tmp; s_cfg->cur = k; } }
+	bool nx = false; if (cJSON_HasObjectItem(j, "nxdn")) { uint32_t v = jnum(j, "nxdn", 0); nvs_handle_t h; ok = v > 0 && v < 65520 && nvs_open(netNs(), NVS_READWRITE, &h) == ESP_OK; if (ok) { nx = v != s_nxid; ok = nvs_set_u32(h, "nxid", v) == ESP_OK && nvs_commit(h) == ESP_OK; nvs_close(h); if (ok) s_nxid = v; } }
 	if (cJSON_HasObjectItem(j, "i")) { uint32_t i = jnum(j, "i", 99); ok = i < NETS && netFrom(j, i); }
 	const cJSON* c = cJSON_GetObjectItem(j, "cur"); if (ok && cJSON_IsNumber(c)) { if (c->valueint < -1 || c->valueint >= NETS || (c->valueint >= 0 && !s_cfg->n[c->valueint].kind)) ok = false; else s_cfg->cur = c->valueint; }
-	bool st = ok && save(); xSemaphoreGive(s_m); cJSON_Delete(j); if (!ok) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Datos no validos"); if (!st) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "Fallo interno de la placa; prueba otra vez"); s_gen++; return httpd_resp_sendstr(r, "ok");
+	bool st = ok && save(); xSemaphoreGive(s_m); cJSON_Delete(j); if (!ok) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Datos no validos"); if (!st) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "Fallo interno de la placa; prueba otra vez"); s_gen++; httpd_resp_sendstr(r, "ok"); if (nx && modemOn()) { vTaskDelay(pdMS_TO_TICKS(500)); esp_restart(); } return ESP_OK;      // MMDVMHost lee el ID al arrancar
 }
+uint32_t listenNxdn() { return s_nxid; }
 // Listas de reflectores: la que se haya subido a la memoria de datos o, si no hay, la que trae el firmware.
 extern const char lst_a[] asm("_binary_listas_gz_start"), lst_b[] asm("_binary_listas_gz_end");
 static esp_err_t listGet(httpd_req_t* r) {
@@ -418,5 +475,5 @@ void listenStart(httpd_handle_t h) {
 }
 // Quien es el dueno, para el panel: lo dicho en el asistente o, si falta, lo de la primera red.
 void listenOwner(std::string& call, uint32_t& id) {
-	call = netCall(); id = 0; if (!s_m) return; xSemaphoreTake(s_m, portMAX_DELAY); for (const Net& n : s_cfg->n) { if (!n.kind) continue; if (call.empty()) call = n.call; if (!id && n.kind >= DMRK) id = n.id > 16777215 ? n.id / 100 : n.id; } xSemaphoreGive(s_m);
+	call = netCall(); id = 0; if (!s_m) return; xSemaphoreTake(s_m, portMAX_DELAY); for (const Net& n : s_cfg->n) { if (!n.kind) continue; if (call.empty()) call = n.call; if (!id && isDmr(n.kind)) id = n.id > 16777215 ? n.id / 100 : n.id; } xSemaphoreGive(s_m);
 }

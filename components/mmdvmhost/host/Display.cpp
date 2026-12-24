@@ -55,8 +55,9 @@
 #include <cstring>
 
 CDisplay::CDisplay() :
-m_timer1(3000U, 3U),
-m_timer2(3000U, 3U),
+// ESP32: sin tiempo minimo en pantalla; con el, setIdle() dejaba emisiones cortas sin cerrar en el panel.
+m_timer1(1000U, 0U, 1U),
+m_timer2(1000U, 0U, 1U),
 m_mode1(MODE_IDLE),
 m_mode2(MODE_IDLE)
 {
