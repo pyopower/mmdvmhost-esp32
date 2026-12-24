@@ -5,7 +5,6 @@
 #include "listen.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
-#include "esp_http_client.h"
 #include "esp_littlefs.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -19,7 +18,6 @@
 #include "nvs_flash.h"
 #include <cstring>
 #include <sys/stat.h>
-esp_err_t otaFrom(const char*);
 extern const char ini_a[] asm("_binary_MMDVM_ini_start"), ini_b[] asm("_binary_MMDVM_ini_end");
 static TaskHandle_t s_host;
 static void hostTask(void*) {
@@ -37,7 +35,6 @@ extern "C" void app_main() {
 	ESP_ERROR_CHECK(esp_netif_init()); ESP_ERROR_CHECK(esp_event_loop_create_default());
 	netStart(); modemInit(); webStart(); listenRadio();
 	xTaskCreatePinnedToCore(hostTask, "mmdvmhost", 24576, nullptr, 10, &s_host, 1);
-	volatile bool never = false; char tmp[8]; if (never) { lookupId(1, tmp, sizeof tmp); otaFrom("https://localhost/"); }
 	bool valid = false; uint32_t idle0 = 0, idle1 = 0; int64_t t0 = esp_timer_get_time();
 	for (int k = 0;; k++) {
 		vTaskDelay(pdMS_TO_TICKS(10000));

@@ -5,9 +5,6 @@
 #include "listen.h"
 #include "tls.h"
 #include "esp_http_server.h"
-#include "esp_http_client.h"
-#include "esp_https_ota.h"
-#include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "esp_log.h"
@@ -82,12 +79,3 @@ void webStart() {
 	// Aparte: crear el certificado pide mucha mas pila que la del arranque.
 	xTaskCreatePinnedToCore([](void*) { if (httpd_handle_t t = tlsStart()) routes(t); printf("### https: pila libre %u\n", (unsigned)uxTaskGetStackHighWaterMark(nullptr)); vTaskDelete(nullptr); }, "https", 12288, nullptr, 3, nullptr, 0); xTaskCreatePinnedToCore(liveTask, "panel", 6144, nullptr, 3, nullptr, 0);
 }
-// Respaldo cuando no hay Talker Alias. Aún no se llama: aquí cuenta para medir HTTPS.
-bool lookupId(unsigned id, char* out, unsigned len) {
-	std::string url = "https://radioid.net/api/dmr/user/?id=" + std::to_string(id);
-	esp_http_client_config_t c = {}; c.url = url.c_str(); c.crt_bundle_attach = esp_crt_bundle_attach; c.timeout_ms = 5000;
-	esp_http_client_handle_t h = esp_http_client_init(&c); bool ok = false;
-	if (esp_http_client_open(h, 0) == ESP_OK) { esp_http_client_fetch_headers(h); int n = esp_http_client_read_response(h, out, len - 1); if (n > 0) { out[n] = 0; ok = true; } }
-	esp_http_client_cleanup(h); return ok;
-}
-esp_err_t otaFrom(const char* url) { esp_http_client_config_t c = {}; c.url = url; c.crt_bundle_attach = esp_crt_bundle_attach; esp_https_ota_config_t o = {}; o.http_config = &c; return esp_https_ota(&o); }

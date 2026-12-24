@@ -45,8 +45,9 @@ Se puede usar de dos maneras:
 | M17 | Hablar, probado en un reflector URF real |
 | iPhone | Sin probar |
 | Escuchar P25 y NXDN | Voz de reflectores reales decodificada |
+| Escuchar D-Star | Voz de reflectores REF reales decodificada |
 | Hablar en P25 y NXDN | Probado con los reflectores oficiales en local; **falta probarlo en una red real** |
-| D-Star, escuchar y hablar | Probado por DCS, XRF y REF contra un reflector propio; conecta con reflectores públicos |
+| Hablar en D-Star | Probado por DCS, XRF y REF en un reflector URF real; **falta probarlo en un reflector público** |
 | Módem MMDVM en DMR, YSF, D-Star, M17, P25 y NXDN | Probado con un módem simulado; **falta probarlo con uno real** |
 | POCSAG | Todavía sin red con la que unirlos |
 
