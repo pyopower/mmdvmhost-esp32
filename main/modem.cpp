@@ -18,6 +18,7 @@ struct Modem { uint8_t ver, on, cc, open, level, tp, rp; uint32_t rx, tx; int32_
 static const Modem DEF = {1, 0, 1, 0, 50, 1, 2, 433000000, 433000000, 0, 0, ""};
 static Modem s_c = DEF; static bool s_run;      // s_run: como arranco, hasta el proximo reinicio
 bool modemOn() { return s_run; }
+bool modemDuplex() { return s_run && s_c.rx != s_c.tx; }
 void modemInit() { nvs_handle_t h; size_t l = sizeof s_c; if (nvs_open(netNs(), NVS_READONLY, &h) == ESP_OK) { if (nvs_get_blob(h, "modem", &s_c, &l) != ESP_OK || l != sizeof s_c || s_c.ver != 1) s_c = DEF; nvs_close(h); } s_run = s_c.on; }
 // El .ini de fabrica con lo que cambia: seccion, clave y valor.
 const char* modemIni() {

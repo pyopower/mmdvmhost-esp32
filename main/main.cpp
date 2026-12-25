@@ -19,6 +19,7 @@
 #include <cstring>
 #include <sys/stat.h>
 extern const char ini_a[] asm("_binary_MMDVM_ini_start"), ini_b[] asm("_binary_MMDVM_ini_end");
+int g_cpu[2];      // uso de cada nucleo en los ultimos 10 s, para /api/sys
 static TaskHandle_t s_host;
 static void hostTask(void*) {
 	char a0[] = "MMDVMHost", a1[24]; char* av[] = { a0, a1, nullptr }; strlcpy(a1, modemIni(), sizeof a1);
@@ -48,6 +49,6 @@ extern "C" void app_main() {
 		uint32_t i0 = ulTaskGetIdleRunTimeCounterForCore(0), i1 = ulTaskGetIdleRunTimeCounterForCore(1); int64_t t = esp_timer_get_time(); float d = float(t - t0);
 		printf("### t=%ds cpu0=%.1f%% cpu1=%.1f%% ram=%u min=%u bloque=%u psram=%u pila_host=%u\n", int(t / 1000000), 100 - 100 * (i0 - idle0) / d, 100 - 100 * (i1 - idle1) / d,
 			(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), s_host ? (unsigned)uxTaskGetStackHighWaterMark(s_host) : 0);
-		idle0 = i0; idle1 = i1; t0 = t;
+		g_cpu[0] = 100 - 100 * (i0 - idle0) / d; g_cpu[1] = 100 - 100 * (i1 - idle1) / d; idle0 = i0; idle1 = i1; t0 = t;
 	}
 }

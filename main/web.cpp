@@ -59,13 +59,14 @@ static esp_err_t root(httpd_req_t* r) {
 	if (!netConfigured()) { httpd_resp_set_status(r, "302 Found"); httpd_resp_set_hdr(r, "Location", "/config"); return httpd_resp_send(r, nullptr, 0); }
 	httpd_resp_set_type(r, "text/html; charset=utf-8"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); return httpd_resp_send(r, (const char*)html_a, html_b - html_a); }
 static esp_err_t stat(httpd_req_t* r) { std::string s = state(); httpd_resp_set_type(r, "application/json"); httpd_resp_set_hdr(r, "Cache-Control", "no-store"); return httpd_resp_send(r, s.data(), s.size()); }
-static esp_err_t sys(httpd_req_t* r) { char b[260];
+extern int g_cpu[2];
+static esp_err_t sys(httpd_req_t* r) { char b[300];
 #ifdef CONFIG_SPIRAM_MODE_OCT
 	const char* hw = "-r8";
 #else
 	const char* hw = "";
 #endif
-	int n = snprintf(b, sizeof b, "{\"app\":\"%s\",\"hw\":\"%s\",\"up\":%u,\"reset\":%d,\"heap\":%u,\"min\":%u,\"psram\":%u,\"part\":\"%s\"}", esp_app_get_description()->version, hw, unsigned(esp_timer_get_time() / 1000000), esp_reset_reason(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), esp_ota_get_running_partition()->label); httpd_resp_set_type(r, "application/json"); return httpd_resp_send(r, b, n); }
+	int n = snprintf(b, sizeof b, "{\"app\":\"%s\",\"hw\":\"%s\",\"up\":%u,\"reset\":%d,\"heap\":%u,\"min\":%u,\"psram\":%u,\"cpu\":[%d,%d],\"part\":\"%s\"}", esp_app_get_description()->version, hw, unsigned(esp_timer_get_time() / 1000000), esp_reset_reason(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), g_cpu[0], g_cpu[1], esp_ota_get_running_partition()->label); httpd_resp_set_type(r, "application/json"); return httpd_resp_send(r, b, n); }
 static esp_err_t logs(httpd_req_t* r) { if (!netAuth(r)) return ESP_OK; std::string s; logSnapshot(s); httpd_resp_set_type(r, "text/plain; charset=utf-8"); return httpd_resp_send(r, s.data(), s.size()); }
 static esp_err_t update(httpd_req_t* r) {
 	if (!netAuth(r)) return ESP_OK;
