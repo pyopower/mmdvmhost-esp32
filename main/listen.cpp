@@ -162,7 +162,7 @@ struct Session {
 		if (connect(fd, (sockaddr*)&to, sizeof to) != 0) { ::close(fd); fd = -1; return false; }   // solo se aceptan datos de ese servidor
 		timeval tv = {0, 20000}; setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); lastRx = ms(); return true;
 	}
-	int64_t lastPoll = 0;      // aparte de lo que se habla: YSF, P25 y NXDN echan a quien no saluda en 60 s
+	int64_t lastPoll = 0;      // aparte de lo que se habla: hay que saludar tambien durante una transmision, o el servidor calla y se da por caido
 	void nx17(char op) { char b[18]; snprintf(b, sizeof b, "NXDN%c%-10.10s", op, n.call); b[15] = n.tg >> 8; b[16] = n.tg; tx(b, 17); }
 	void hello() {
 		uint8_t b[320]; lastPoll = ms();
@@ -431,9 +431,9 @@ struct Session {
 			else if (n.kind == ODTPK) {
 				if (!heard && *good != gen && t - t0 > 6000) { *fall = gen; printf("### escucha: %s sin ODTP, conexion normal\n", n.name); break; }
 				if (asked && !in && t - lastRx > 5000) (*lk) = 3;                     // BM calla si no le gusta el ID o la clave
-				if (t - lastTx > (in ? 5000 : fails ? 300000 : 1500)) hello(); if (t - lastRx > (in ? 15000 : (*lk) == 3 && !fails ? 60000 : 330000) || (!heard && t - t0 > 8000)) break;
+				if (t - (in ? lastPoll : lastTx) > (in ? 5000 : fails ? 300000 : 1500)) hello(); if (t - lastRx > (in ? 15000 : (*lk) == 3 && !fails ? 60000 : 330000) || (!heard && t - t0 > 8000)) break;
 			}
-			else { if (step >= 5 && t - lastTx > 5000) { uint8_t p[11]; memcpy(p, "RPTPING", 7); id4(p + 7); tx(p, 11); }
+			else { if (step >= 5 && t - lastPoll > 5000) { lastPoll = t; uint8_t p[11]; memcpy(p, "RPTPING", 7); id4(p + 7); tx(p, 11); }
 				if (step < 5 && t - lastTx > (fails ? (fails > 3 ? 300000 : 30000) : 10000)) hello(); if (step >= 5 && t - lastRx > 60000) break; }
 		}
 		txEnd(); rfEnd(); if (aux < 0) { if (gen != s_gen) xQueueReset(s_q); s_txOn = s_busy = false; s_tg = 0; } stop(); bye(); rClose(); s_airWho[sl].compare_exchange_strong(me, nullptr);
