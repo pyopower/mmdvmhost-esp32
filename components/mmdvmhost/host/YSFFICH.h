@@ -40,6 +40,7 @@ public:
 	bool getDev() const;
 	unsigned char getDGId() const;
 
+	void setRaw(const unsigned char* bytes);
 	void setFI(unsigned char fi);
 	void setBN(unsigned char bn);
 	void setBT(unsigned char bt);

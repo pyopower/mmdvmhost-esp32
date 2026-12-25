@@ -3,6 +3,7 @@
 #include "net.h"
 #include "modem.h"
 #include "names.h"
+#include "wiresx.h"
 #include "port.h"
 #include "M17.h"
 #include "DMREmbeddedData.h"
@@ -338,13 +339,13 @@ struct Session {
 	// ---- radio: con un modem configurado hace de pasarela de MMDVMHost por los puertos internos
 	int rs = -1; sockaddr_in rto = {}; bool rf = false, out = false; uint32_t home = 0, rfSrc = 0; Hbp ho;
 	void rOpen() {
-		if (!modemOn() || (dmr() && !pre)) return; int lp = dmr() ? 62041 + aux : n.kind == YSFK ? 4200 : n.kind == P25K ? 42020 : n.kind == NXDNK ? 14020 : n.kind == DSTARK ? 20010 : 17010, rp = dmr() ? 62032 : n.kind == YSFK ? 3200 : n.kind == P25K ? 32010 : n.kind == NXDNK ? 14021 : n.kind == DSTARK ? 20011 : 17011; sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); rto = a; a.sin_port = htons(lp); rto.sin_port = htons(rp);
+		if (!modemOn() || (dmr() && !pre)) return; int lp = dmr() ? 62041 + aux : n.kind == YSFK ? WX_PORT : n.kind == P25K ? 42020 : n.kind == NXDNK ? 14020 : n.kind == DSTARK ? 20010 : 17010, rp = dmr() ? 62032 : n.kind == YSFK ? 3200 : n.kind == P25K ? 32010 : n.kind == NXDNK ? 14021 : n.kind == DSTARK ? 20011 : 17011; sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); rto = a; a.sin_port = htons(lp); rto.sin_port = htons(rp);
 		rs = socket(AF_INET, SOCK_DGRAM, 0); if (rs >= 0 && bind(rs, (sockaddr*)&a, sizeof a) != 0) { ::close(rs); rs = -1; } if (rs < 0) { printf("### modem: no puedo unir la red\n"); return; }
 		byPre = pre < DEFR && !all; if (dmr()) { s_route[pre] = lp; if (all) s_route[DEFR] = lp; }      // all: sin ninguna red sin prefijo, la de la web hace de tal
 	}
 	void rClose() { if (rs < 0) return; if (dmr()) { uint16_t p = ntohs(rport()); for (auto& x : s_route) x.compare_exchange_strong(p, 0), p = ntohs(rport()); s_lastP.compare_exchange_strong(p, 0); } ::close(rs); rs = -1; }
 	uint16_t rport() { return htons(62041 + aux); }
-	void toRf(const uint8_t* d, size_t l) { if (rs < 0) return; int fd = rs; if (dmr()) { fd = s_hub; if (fd < 0 || !air(this, 0)) return; } sendto(fd, d, l, 0, (sockaddr*)&rto, sizeof rto); }
+	void toRf(const uint8_t* d, size_t l) { if (rs < 0) return; if (n.kind == YSFK) { wiresxToRf(d, l); return; } int fd = rs; if (dmr()) { fd = s_hub; if (fd < 0 || !air(this, 0)) return; } sendto(fd, d, l, 0, (sockaddr*)&rto, sizeof rto); }
 	uint32_t shown(uint32_t d) const { return byPre && d < PRE ? pre * PRE + d : d; }      // el TG como lo tiene el walkie
 	void rfRaw(const uint8_t* b, int l) { if (rs < 0 || l < 53 || l > 55) return; uint8_t p[55] = {}; memcpy(p, b, l); p[15] |= 0x80; uint32_t d = dst3(p); if (!(p[15] & 0x40) && shown(d) != d) rIn.go(p, shown(d)); toRf(p, l); }
 	void outF(uint8_t ty, const uint8_t* v) { uint8_t p[55]; ho.make(p, ty, v, n.id); toRf(p, sizeof p); }
@@ -518,8 +519,19 @@ static esp_err_t netsSet(httpd_req_t* r) {
 	bool st = ok && save(); xSemaphoreGive(s_m); cJSON_Delete(j); if (!ok) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Datos no validos"); if (!st) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "Fallo interno de la placa; prueba otra vez"); s_gen++; httpd_resp_sendstr(r, "ok"); if (nx && modemOn()) { vTaskDelay(pdMS_TO_TICKS(500)); esp_restart(); } return ESP_OK;      // MMDVMHost lee el ID al arrancar
 }
 uint32_t listenNxdn() { return s_nxid; }
+bool listenSaved(const char* h, uint16_t p) { xSemaphoreTake(s_m, portMAX_DELAY); bool y = false; for (int i = 0; i < NETS; i++) y |= s_cfg->n[i].kind == YSFK && s_cfg->n[i].port == p && !strcasecmp(s_cfg->n[i].host, h); xSemaphoreGive(s_m); return y; }
+bool listenYsf(std::string& h, uint16_t& p, std::string& name) { xSemaphoreTake(s_m, portMAX_DELAY); Net* w = webNet(); bool y = w && w->kind == YSFK; if (y) { h = w->host; p = w->port; name = !strncmp(w->name, "YSF ", 4) ? w->name + 4 : w->name; } xSemaphoreGive(s_m); return y; }
+bool listenTuneYsf(const char* h, uint16_t p, const char* name) {
+	Net x = {}; x.kind = YSFK; x.port = p; x.module = 'A'; strlcpy(x.host, h, sizeof x.host); snprintf(x.name, sizeof x.name, "YSF %s", name); std::string c = netCall(); if (c.empty()) { uint32_t id; listenOwner(c, id); } strlcpy(x.call, c.c_str(), sizeof x.call); if (!x.call[0]) return false;
+	xSemaphoreTake(s_m, portMAX_DELAY); Net* w = webNet(); if (w && w->kind == YSFK && w->port == p && !strcasecmp(w->host, h)) { xSemaphoreGive(s_m); return true; } s_tmp = x; s_cfg->cur = TMP; bool ok = save(); xSemaphoreGive(s_m); s_gen++; return ok;
+}
+void listenLeaveYsf() { xSemaphoreTake(s_m, portMAX_DELAY); Net* w = webNet(); bool y = w && w->kind == YSFK; if (y) { s_cfg->cur = -1; save(); } xSemaphoreGive(s_m); if (y) s_gen++; }
 // Listas de reflectores: la que se haya subido a la memoria de datos o, si no hay, la que trae el firmware.
 extern const char lst_a[] asm("_binary_listas_gz_start"), lst_b[] asm("_binary_listas_gz_end");
+uint8_t* listenList(size_t& n) {
+	n = 0; FILE* f = strcmp(netNs(), "hs") ? nullptr : fopen("/data/listas.gz", "rb"); if (f) { fseek(f, 0, SEEK_END); n = ftell(f); rewind(f); } else n = lst_b - lst_a; uint8_t* b = (uint8_t*)heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+	if (f) { if (b && fread(b, 1, n, f) != n) { free(b); b = nullptr; } fclose(f); } else if (b) memcpy(b, lst_a, n); return b;
+}
 static esp_err_t listGet(httpd_req_t* r) {
 	if (!netAuth(r)) return ESP_OK; FILE* f = strcmp(netNs(), "hs") ? nullptr : fopen("/data/listas.gz", "rb"); httpd_resp_set_type(r, "text/plain; charset=utf-8"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); if (!f) return httpd_resp_send(r, lst_a, lst_b - lst_a); httpd_resp_set_hdr(r, "Cache-Control", "max-age=3600");
 	char* b = (char*)heap_caps_malloc(4096, MALLOC_CAP_SPIRAM); size_t n; esp_err_t e = b ? ESP_OK : ESP_FAIL; while (e == ESP_OK && (n = fread(b, 1, 4096, f)) > 0) e = httpd_resp_send_chunk(r, b, n); fclose(f); free(b); return e == ESP_OK ? httpd_resp_send_chunk(r, nullptr, 0) : ESP_FAIL;
@@ -527,7 +539,7 @@ static esp_err_t listGet(httpd_req_t* r) {
 static esp_err_t listSet(httpd_req_t* r) {
 	if (!netAuth(r)) return ESP_OK; size_t len = r->content_len, got = 0; if (len < 20 || len > 100000) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Tamano no valido");
 	char* b = (char*)heap_caps_malloc(len, MALLOC_CAP_SPIRAM); if (!b) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "Fallo interno de la placa; prueba otra vez"); while (got < len) { int k = httpd_req_recv(r, b + got, len - got); if (k <= 0) { free(b); return ESP_FAIL; } got += k; }
-	bool ok = b[0] == 0x1f && uint8_t(b[1]) == 0x8b; if (ok) { FILE* f = fopen("/data/listas.tmp", "wb"); ok = f && fwrite(b, 1, len, f) == len; if (f && fclose(f) != 0) ok = false; ok = ok && rename("/data/listas.tmp", "/data/listas.gz") == 0; } free(b); return ok ? httpd_resp_sendstr(r, "ok") : httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "Fallo interno de la placa; prueba otra vez");
+	bool ok = b[0] == 0x1f && uint8_t(b[1]) == 0x8b; if (ok) { FILE* f = fopen("/data/listas.tmp", "wb"); ok = f && fwrite(b, 1, len, f) == len; if (f && fclose(f) != 0) ok = false; ok = ok && rename("/data/listas.tmp", "/data/listas.gz") == 0; if (ok) wiresxReload(); } free(b); return ok ? httpd_resp_sendstr(r, "ok") : httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "Fallo interno de la placa; prueba otra vez");
 }
 // Informe del microfono que manda la pagina: solo en RAM, el ultimo.
 static std::string s_diag;
@@ -548,7 +560,7 @@ void listenInit() {
 	xTaskCreatePinnedToCore(sendTask, "voz", 4096, nullptr, 6, nullptr, 0); xTaskCreatePinnedToCore(listenTask, "escucha", 8192, nullptr, 5, nullptr, 0);
 }
 // Las tareas del walkie, con la pila en la PSRAM. Solo con modem.
-void listenRadio() { if (!modemOn()) return; xTaskCreatePinnedToCoreWithCaps(hubTask, "radio", 4096, nullptr, 7, nullptr, 0, MALLOC_CAP_SPIRAM); for (int i = 0; i < AUX; i++) { s_auxI[i] = -1; char t[8]; snprintf(t, sizeof t, "red%d", i); xTaskCreatePinnedToCoreWithCaps(auxTask, t, 8192, (void*)intptr_t(i), 5, nullptr, 0, MALLOC_CAP_SPIRAM); } }
+void listenRadio() { if (!modemOn()) return; wiresxStart(); xTaskCreatePinnedToCoreWithCaps(hubTask, "radio", 4096, nullptr, 7, nullptr, 0, MALLOC_CAP_SPIRAM); for (int i = 0; i < AUX; i++) { s_auxI[i] = -1; char t[8]; snprintf(t, sizeof t, "red%d", i); xTaskCreatePinnedToCoreWithCaps(auxTask, t, 8192, (void*)intptr_t(i), 5, nullptr, 0, MALLOC_CAP_SPIRAM); } }
 void listenStart(httpd_handle_t h) {
 	httpd_uri_t w = {"/ws", HTTP_GET, ws, nullptr}; w.is_websocket = true; w.ws_pre_handshake_cb = wsPre; w.ws_post_handshake_cb = wsPost; httpd_register_uri_handler(h, &w);
 	const httpd_uri_t u[] = { {"/", HTTP_GET, page, nullptr}, {"/escuchar", HTTP_GET, page, nullptr}, {"/voz.js", HTTP_GET, js, nullptr}, {"/listas.txt", HTTP_GET, listGet, nullptr}, {"/api/diag", HTTP_GET, diag, nullptr}, {"/api/diag", HTTP_POST, diag, nullptr}, {"/api/voz/tx", HTTP_GET, recGet, nullptr}, {"/api/voz/rx", HTTP_GET, recGet, nullptr}, {"/api/listas", HTTP_POST, listSet, nullptr}, {"/voz.wasm", HTTP_GET, wasm, nullptr}, {"/api/nets", HTTP_GET, netsGet, nullptr}, {"/api/nets", HTTP_POST, netsSet, nullptr} }; for (auto& x : u) httpd_register_uri_handler(h, &x);

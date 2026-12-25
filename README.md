@@ -27,6 +27,8 @@ Se puede usar de dos maneras:
 - Instalador web, asistente de primer arranque desde el móvil y actualización por WiFi.
 - Muestra el indicativo y el nombre de quien habla, y avisa cuando hay versión nueva para instalarla con un botón.
 - Hotspot con un módem MMDVM: une tu walkie con varias redes DMR a la vez, por prefijo, y con reflectores YSF, D-Star, M17, P25 y NXDN (ver más abajo).
+- Reflectores **URF** (multimodo) en su propia lista, por M17.
+- La tecla **WIRES-X** del walkie lista los reflectores YSF, busca y cambia de uno a otro (con módem).
 
 ## Cómo se ve
 
@@ -132,6 +134,7 @@ Cómo funciona:
 - Si hablan en dos redes a la vez, se oye una; la que acabas de usar tiene preferencia durante 10 segundos.
 - Las llamadas privadas van a la última red que has usado.
 - **En YSF, D-Star, M17, P25 y NXDN**, el walkie usa el reflector elegido en la radio web. En P25 y NXDN da igual el TG que marque el walkie: siempre sale por el del reflector.
+- **Tecla WIRES-X (YSF):** el walkie recibe la lista de reflectores YSF de la placa, puede buscar por nombre, conectar y desconectar, aunque en la web tengas elegido otro modo. Salen primero los que tengas guardados; el walkie solo alcanza los 999 primeros, así que para el resto usa la búsqueda. No es la red WIRES-X de Yaesu, que es cerrada: son los reflectores YSF de siempre.
 - **D-Star:** en el walkie pon `RPT1` = tu indicativo con una **B** en la octava posición, `RPT2` = tu indicativo con una **G** en la octava y `UR` = `CQCQCQ`. Aunque el hotspot sea símplex, el canal debe ir en modo repetidor (DUP) con desplazamiento 0.
 - **Reflectores REF:** tu indicativo tiene que estar registrado en D-Star (dstargateway.org). Los DCS, XLX y XRF no lo piden.
 - **NXDN** necesita tu NXDN ID: escríbelo en la radio web, en **Cambiar**, al elegir un reflector NXDN. P25 usa tu DMR ID.

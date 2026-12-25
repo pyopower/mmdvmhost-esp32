@@ -1025,3 +1025,44 @@ void CYSFPayload::reset()
 	m_source = nullptr;
 	m_dest = nullptr;
 }
+
+// From YSFClients (G4KLX): read one of the two data channels of a Data FR frame
+static bool readDCH(const unsigned char* data, unsigned int offset, unsigned char* dt)
+{
+	::memset(dt, ' ', 20U);
+
+	data += YSF_SYNC_LENGTH_BYTES + YSF_FICH_LENGTH_BYTES + offset;
+
+	unsigned char dch[45U];
+	for (unsigned int i = 0U; i < 5U; i++)
+		::memcpy(dch + i * 9U, data + i * 18U, 9U);
+
+	CYSFConvolution conv;
+	conv.start();
+
+	for (unsigned int i = 0U; i < 180U; i++) {
+		unsigned int n = INTERLEAVE_TABLE_9_20[i];
+		conv.decode(READ_BIT1(dch, n) ? 1U : 0U, READ_BIT1(dch, n + 1U) ? 1U : 0U);
+	}
+
+	unsigned char output[23U];
+	conv.chainback(output, 176U);
+
+	if (!CCRC::checkCCITT162(output, 22U))
+		return false;
+
+	for (unsigned int i = 0U; i < 20U; i++)
+		dt[i] = output[i] ^ WHITENING_DATA[i];
+
+	return true;
+}
+
+bool CYSFPayload::readDataFRModeData1(const unsigned char* data, unsigned char* dt)
+{
+	return readDCH(data, 0U, dt);
+}
+
+bool CYSFPayload::readDataFRModeData2(const unsigned char* data, unsigned char* dt)
+{
+	return readDCH(data, 9U, dt);
+}

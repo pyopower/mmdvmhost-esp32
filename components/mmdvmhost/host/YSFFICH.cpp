@@ -288,3 +288,8 @@ CYSFFICH& CYSFFICH::operator=(const CYSFFICH& fich)
 
 	return *this;
 }
+
+void CYSFFICH::setRaw(const unsigned char* bytes)
+{
+	::memcpy(m_fich, bytes, 4U);
+}

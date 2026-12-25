@@ -25,6 +25,11 @@ static void hostTask(void*) {
 	int r; do { r = mmdvmhost_main(2, av); printf("### MMDVMHost ha terminado: %d\n", r); vTaskDelay(pdMS_TO_TICKS(10000)); } while (modemOn());      // con modem se reintenta: puede estar sin enchufar
 	s_host = nullptr; vTaskDelete(nullptr);
 }
+// Si quien reinicia es el usuario al guardar ajustes, la version nueva funciona: sin esto, hacerlo en los primeros segundos la deshacia.
+static void onRestart() {
+	const esp_partition_t* r = esp_ota_get_running_partition(); esp_ota_img_states_t st;
+	if (esp_ota_get_boot_partition() == r && esp_ota_get_state_partition(r, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) esp_ota_mark_app_valid_cancel_rollback();
+}
 extern "C" void app_main() {
 	setvbuf(stdout, nullptr, _IOLBF, 256);
 	esp_err_t e = nvs_flash_init(); if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
@@ -34,6 +39,7 @@ extern "C" void app_main() {
 		if ((!o || c != EOF || i != l) && (o = fopen("/data/MMDVM.ini", "w"))) { fwrite(ini_a, 1, l, o); fclose(o); } }
 	ESP_ERROR_CHECK(esp_netif_init()); ESP_ERROR_CHECK(esp_event_loop_create_default());
 	netStart(); modemInit(); webStart(); listenRadio();
+	esp_register_shutdown_handler(onRestart);
 	xTaskCreatePinnedToCore(hostTask, "mmdvmhost", 24576, nullptr, 10, &s_host, 1);
 	bool valid = false; uint32_t idle0 = 0, idle1 = 0; int64_t t0 = esp_timer_get_time();
 	for (int k = 0;; k++) {

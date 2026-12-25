@@ -45,6 +45,8 @@ public:
 
 	void writeHeader(unsigned char* data, const unsigned char* csd1, const unsigned char* csd2);
 
+	bool readDataFRModeData1(const unsigned char* data, unsigned char* dt);
+	bool readDataFRModeData2(const unsigned char* data, unsigned char* dt);
 	void writeDataFRModeData1(const unsigned char* dt, unsigned char* data);
 	void writeDataFRModeData2(const unsigned char* dt, unsigned char* data);
 
