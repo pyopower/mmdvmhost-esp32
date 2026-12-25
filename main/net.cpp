@@ -45,6 +45,18 @@ static wifi_config_t apConfig() {
 }
 static void wipe() { nvs_handle_t n; if (nvs_open(netNs(), NVS_READWRITE, &n) == ESP_OK) { nvs_erase_all(n); nvs_commit(n); nvs_close(n); } if (!s_test) { remove("/data/tls.pem"); remove("/data/tls-propio.pem"); } }
 // Placa nueva: cualquier nombre lleva a la placa, y asi el movil abre solo el asistente.
+// DNS de reserva (idea de Esteban, HP3ICC). El del router va siempre primero; si no contesta o da error, lwIP prueba el siguiente.
+// Se llama antes de cada consulta porque el DHCP borra estos huecos al renovar. No se deja ninguno vacio: tras un error, lwIP no lo salta.
+void netDns() {
+	esp_netif_t* w = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"); if (!w) return;
+	const char* ip[] = {"1.1.1.1", "1.0.0.1"}; int k = 0;
+	for (auto t : {ESP_NETIF_DNS_BACKUP, ESP_NETIF_DNS_FALLBACK}) {
+		esp_netif_dns_info_t d = {};
+		if (esp_netif_get_dns_info(w, t, &d) == ESP_OK && d.ip.u_addr.ip4.addr != 0) continue;   // ya hay uno, del router o nuestro
+		d = {}; d.ip.type = ESP_IPADDR_TYPE_V4; d.ip.u_addr.ip4.addr = esp_ip4addr_aton(ip[k++]);
+		esp_netif_set_dns_info(w, t, &d);
+	}
+}
 static void dnsTask(void*) {
 	int s = socket(AF_INET, SOCK_DGRAM, 0); sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_port = htons(53); a.sin_addr.s_addr = inet_addr("192.168.4.1"); timeval tv = {2, 0}; setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
 	if (s >= 0 && bind(s, (sockaddr*)&a, sizeof a) == 0) while (!s_own) {

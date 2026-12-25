@@ -91,6 +91,8 @@ Si la placa no aparece, mantén pulsado BOOT mientras la enchufas.
 
 No abras la placa a internet: está pensada para tu red de casa.
 
+**DNS:** la placa usa el de tu router. Solo si no contesta o no encuentra un nombre, pregunta a los de Cloudflare (1.1.1.1 y 1.0.0.1).
+
 **Actualizar:** en Ajustes, con el fichero `mmdvmhost-esp32.bin`, o `mmdvmhost-esp32-r8.bin` si es R8 (no el completo). Conserva los ajustes.
 
 ## Conectar un módem MMDVM
@@ -146,7 +148,7 @@ La parte de voz del navegador ya viene compilada. Para rehacerla, y para comprim
 
 ## Créditos
 
-- **Esteban, HP3ICC**: panel [MMDVMHost Dashboard](https://github.com/hp3icc/mmdvmhost-dashboard), incluido con su permiso, y el [MMDVMHost multimodo](https://gitlab.com/hp3icc/MMDVMHost) del que parte este proyecto.
+- **Esteban, HP3ICC**: panel [MMDVMHost Dashboard](https://github.com/hp3icc/mmdvmhost-dashboard), incluido con su permiso, y el [MMDVMHost multimodo](https://gitlab.com/hp3icc/MMDVMHost) del que parte este proyecto. También la idea de los DNS de reserva.
 - **Jonathan Naylor, G4KLX**, y colaboradores: [MMDVMHost](https://github.com/g4klx/MMDVMHost). Cada fichero conserva sus autores.
 - **arancormonk** y los autores de mbelib: [mbelib-neo](https://github.com/arancormonk/mbelib-neo).
 - **David Rowe** y colaboradores: [Codec 2](https://github.com/drowe67/codec2).

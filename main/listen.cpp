@@ -150,7 +150,7 @@ struct Session {
 	void stop() { if (!on) return; on = false; if (out) { out = false; outF(DT_TERMINATOR_WITH_LC, nullptr); } act("", "", nullptr, false); event(); }
 	void voice(const uint8_t* d, size_t l) { lastVoice = ms(); if (aux >= 0) return; uint8_t b[160]; if (dmr()) rec(1, d); b[0] = dmr() ? DMRK : n.kind; memcpy(b + 1, d, l); push(false, b, l + 1); }
 	bool open() {
-		addrinfo h = {}, *r = nullptr; h.ai_family = AF_INET; h.ai_socktype = SOCK_DGRAM; if (getaddrinfo(n.host, nullptr, &h, &r) != 0 || !r) return false;
+		addrinfo h = {}, *r = nullptr; h.ai_family = AF_INET; h.ai_socktype = SOCK_DGRAM; netDns(); if (getaddrinfo(n.host, nullptr, &h, &r) != 0 || !r) return false;
 		to = *(sockaddr_in*)r->ai_addr; to.sin_port = htons(n.kind == ODTPK ? 54006 : n.port); freeaddrinfo(r); fd = socket(AF_INET, SOCK_DGRAM, 0); if (fd < 0) return false;
 		if (connect(fd, (sockaddr*)&to, sizeof to) != 0) { ::close(fd); fd = -1; return false; }   // solo se aceptan datos de ese servidor
 		timeval tv = {0, 20000}; setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); lastRx = ms(); return true;
@@ -264,7 +264,7 @@ struct Session {
 	// Los REF piden darse de alta antes en su servidor, con un indicativo registrado en D-Star. Vale para esta IP unas horas.
 	void dsAuth() {
 		static int64_t last = 0; if (!dplus() || !strstr(n.host, "dstargateway.org") || (last && ms() - last < 4 * 3600000LL)) return;
-		addrinfo h = {}, *r = nullptr; h.ai_family = AF_INET; h.ai_socktype = SOCK_STREAM; if (getaddrinfo("auth.dstargateway.org", "20001", &h, &r) != 0 || !r) return; int s = socket(AF_INET, SOCK_STREAM, 0);
+		addrinfo h = {}, *r = nullptr; h.ai_family = AF_INET; h.ai_socktype = SOCK_STREAM; netDns(); if (getaddrinfo("auth.dstargateway.org", "20001", &h, &r) != 0 || !r) return; int s = socket(AF_INET, SOCK_STREAM, 0);
 		if (s >= 0) { timeval w = {5, 0}; setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &w, sizeof w); setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &w, sizeof w); uint8_t b[256]; memset(b, ' ', 56); b[0] = 0x38; b[1] = 0xC0; b[2] = 1; b[3] = 0; memcpy(b + 4, n.call, strlen(n.call) < 8 ? strlen(n.call) : 8); memcpy(b + 12, "DV019999", 8); memcpy(b + 28, "W7IB2", 5); memcpy(b + 40, "DHS0257", 7);
 			unsigned got = 0; int k; int64_t t = ms(); if (connect(s, r->ai_addr, r->ai_addrlen) == 0 && send(s, b, 56, 0) == 56) while (ms() - t < 8000 && (k = recv(s, b, sizeof b, 0)) > 0) got += k; if (got) last = ms(); printf("### escucha: alta en D-Star, %u bytes\n", got); ::close(s); }
 		freeaddrinfo(r); lastRx = ms();
