@@ -4,7 +4,7 @@ button,input,select{font:inherit;box-sizing:border-box;width:100%;min-height:3re
 #ch{display:flex;align-items:center;gap:.8rem;margin:0 0 .6rem}#net{flex:1;font-weight:700;overflow-wrap:anywhere}#ch span:last-child{color:#c5d3b0}
 #air{background:#a3b18f;color:#1d2616;border-radius:12px;padding:1rem;min-height:6.5rem;box-sizing:border-box}#air.rx{background:#c9e0a4}#air.tx{background:#c0392b;color:#fff}#who{font-size:1.9rem;line-height:1.2;font-weight:700;overflow-wrap:anywhere}#air.off #who{font-size:1.4rem}#to{margin-top:.3rem}
 #keep{text-align:center}#msg{color:#ffb4a8;margin:.5rem 0}#msg:empty{display:none}
-#hd{list-style:none;margin:0;padding:0}#hd li{display:flex;gap:.7rem;padding:.55rem 0;border-top:1px solid #2c3468}#hd li:first-child{border:0}#hd b{flex:1;overflow-wrap:anywhere;min-width:0}#hd span{color:#b9c0e6;white-space:nowrap}
+#hd,#pgl{list-style:none;margin:0;padding:0}#pgl li{padding:.55rem 0;border-top:1px solid #2c3468;overflow-wrap:anywhere}#pgl li:first-child{border:0}#pgl span{display:block;color:#b9c0e6}#pgl .new{font-weight:700}#pgx{text-align:center}#hd li{display:flex;gap:.7rem;padding:.55rem 0;border-top:1px solid #2c3468}#hd li:first-child{border:0}#hd b{flex:1;overflow-wrap:anywhere;min-width:0}#hd span{color:#b9c0e6;white-space:nowrap}
 #bar{position:fixed;inset:auto 0 calc(3.5rem + env(safe-area-inset-bottom));background:#111635;border-top:1px solid #2c3468;padding:.5rem 1rem}#bar>*{max-width:30rem;margin-left:auto;margin-right:auto;display:block}#lvm{width:100%;height:.6rem;margin-bottom:.4rem}
 #play,#talk{min-height:6rem;font-size:1.15rem;font-weight:700;text-align:center;border-radius:14px}#play{background:#a3b18f;color:#111635}#talk,#mic{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}#talk{background:#4a56a8}#talk.no{background:#262c56;color:#b9c0e6}#talk.on,#mic.on{background:#c0392b;color:#fff}
 summary{padding:.8rem 0}nav{position:fixed;inset:auto 0 0;display:flex;background:#0b0e26;border-top:1px solid #39427c;padding-bottom:env(safe-area-inset-bottom);z-index:2}nav a{flex:1;text-align:center;padding:1rem .3rem;color:#b9c0e6;text-decoration:none;font-weight:600}nav a[aria-current]{color:#111635;background:#a3b18f}
@@ -13,6 +13,7 @@ dialog{box-sizing:border-box;width:min(100%,30rem);max-width:none;height:100dvh;
 <main><button id="ch" type="button"><span id="net">Consultando…</span><span>Cambiar</span></button>
 <div id="air" class="off" role="status"><div id="who">&nbsp;</div><div id="to">&nbsp;</div></div>
 <button id="keep" type="button" hidden>Guardar este canal</button><div id="msg" role="alert"></div>
+<section id="pg" hidden><h2>Mensajes a tu busca</h2><ul id="pgl"></ul><button id="pgx" type="button" hidden>Borrar mensajes</button></section>
 <h2>Últimos escuchados</h2><ul id="hd"></ul>
 <details><summary>Sonido y micrófono</summary><label for="vol">Volumen</label><input id="vol" type="range" min="0" max="300" value="100">
 <div id="lv" hidden><div id="lvt"></div><select id="dev" aria-label="Micrófono" hidden><option value="">Micrófono por defecto</option></select></div>
@@ -22,4 +23,4 @@ dialog{box-sizing:border-box;width:min(100%,30rem);max-width:none;height:100dvh;
 <dialog id="dl" aria-label="Cambiar de canal"><h2>¿Dónde quieres hablar?</h2><label for="red">Red y modo</label><select id="red"></select><div id="nx" hidden><label for="nxi">Tu NXDN ID (solo para hablar)</label><input id="nxi" inputmode="numeric" maxlength="5" autocomplete="off"><div id="nxe" role="status"></div></div><label for="find" id="fl">Número de TG</label><input id="find" type="search" autocomplete="off" enterkeyhint="search"><div id="res"></div>
 <div id="fav"><h2>Mis canales</h2><div id="nets"></div></div><button id="x" type="button">Cerrar</button></dialog>
 <iframe id="fa" title="Panel del hotspot" hidden></iframe><iframe id="fc" title="Ajustes" hidden></iframe><div id="mini" hidden></div>
-<nav aria-label="Secciones"><a href="#radio">Radio</a><a href="#actividad">Panel</a><a href="#ajustes">Ajustes</a></nav><script src="/voz.js?13"></script></html>
+<nav aria-label="Secciones"><a href="#radio">Radio</a><a href="#actividad">Panel</a><a href="#ajustes">Ajustes</a></nav><script src="/voz.js?14"></script></html>

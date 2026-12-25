@@ -82,5 +82,6 @@ static esp_err_t set(httpd_req_t* r) {
 	j = cJSON_CreateObject(); cJSON_AddStringToObject(j, "text", text.c_str()); cJSON_AddItemToArray(cJSON_AddArrayToObject(j, "callSignNames"), cJSON_CreateString(to.c_str())); cJSON_AddItemToArray(cJSON_AddArrayToObject(j, "transmitterGroupNames"), cJSON_CreateString(group.c_str())); cJSON_AddBoolToObject(j, "emergency", false);
 	char* s = cJSON_PrintUnformatted(j); cJSON_Delete(j); if (s) { s_body = s; cJSON_free(s); } if (!s || !go(SEND)) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "La placa no tiene internet"); return httpd_resp_sendstr(r, "ok");
 }
+bool dapnetOn() { std::lock_guard<std::mutex> l(s_m); return s_a.user[0]; }
 void dapnetInit() { nvs_handle_t h; size_t l = sizeof s_a; if (nvs_open(netNs(), NVS_READONLY, &h) != ESP_OK) return; if (nvs_get_blob(h, "dapnet", &s_a, &l) != ESP_OK || l != sizeof s_a) s_a = {}; nvs_close(h); s_a.user[sizeof s_a.user - 1] = s_a.pass[sizeof s_a.pass - 1] = 0; }
 void dapnetRegister(httpd_handle_t h) { const httpd_uri_t u[] = {{"/api/dapnet", HTTP_GET, get, nullptr}, {"/api/dapnet", HTTP_POST, set, nullptr}}; for (auto& x : u) httpd_register_uri_handler(h, &x); }

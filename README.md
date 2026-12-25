@@ -29,7 +29,8 @@ Se puede usar de dos maneras:
 - Muestra el indicativo y el nombre de quien habla, y avisa cuando hay versión nueva para instalarla con un botón.
 - Hotspot con un módem MMDVM: une tu walkie con varias redes DMR a la vez, por prefijo, y con reflectores YSF, D-Star, M17, P25 y NXDN (ver más abajo).
 - Reflectores **URF** (multimodo) en su propia lista, por M17.
-- **Mensajes a buscas (DAPNET)** desde la radio web, con tu cuenta de hampager.de y sin módem. Solo envía, hasta 80 letras con tu indicativo delante, y eliges la zona de transmisores.
+- **Mensajes a buscas (DAPNET)** desde la radio web, con tu cuenta de hampager.de y sin módem. Hasta 80 letras con tu indicativo delante, y eliges la zona de transmisores.
+- **La placa hace de busca**: los mensajes de DAPNET para ti salen en la radio web, sin emitir nada. Hace falta que DAPNET te dé de alta un transmisor (support.hampager.de) y poner su nombre, su clave y tu número de busca en Ajustes.
 - La tecla **WIRES-X** del walkie lista los reflectores YSF, busca y cambia de uno a otro (con módem).
 
 ## Cómo se ve
