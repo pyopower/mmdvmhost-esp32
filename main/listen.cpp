@@ -49,7 +49,7 @@ struct Net { char name[24], host[64], call[10], pass[64], opt[64]; uint8_t kind;
 static const int NETS = 16, TMP = 99;                  // TMP: lo marcado en /escuchar, sin guardar
 struct Store { uint32_t magic; int32_t cur; Net n[NETS]; };
 static const uint32_t MAGIC = 0x4D4C5331;
-static Store* s_cfg; static Net s_tmp; static std::atomic<bool> s_kick{false}; static std::atomic<int> s_via{0}; static uint32_t s_fall = 0, s_good = 0; static SemaphoreHandle_t s_m; static std::atomic<uint32_t> s_gen{1};
+static Store* s_cfg; static Net s_tmp; static std::atomic<bool> s_kick{false}, s_keyed{true}; static std::atomic<int> s_via{0}; static uint32_t s_fall = 0, s_good = 0; static SemaphoreHandle_t s_m; static std::atomic<uint32_t> s_gen{1};
 // Que red usa el walkie: 0 ninguna, 1 a 9 prefijo (7 = 7000214 es el TG 214 de esa red), DEFR sin prefijo.
 static const uint8_t DEFR = 10; static const int AUX = 4; static const uint32_t PRE = 1000000;
 static uint32_t s_nxid = 0;                             // NXDN ID del dueno, de 16 bits
@@ -362,7 +362,7 @@ struct Session {
 		uint8_t f = b[15], ty = f & 15; bool pv = f & 0x40, dat = f & 0x20; uint32_t a = b[5] << 16 | b[6] << 8 | b[7], d = b[8] << 16 | b[9] << 8 | b[10], id = b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]; bool raw = n.kind == DMRK, eot = dat && ty == DT_TERMINATOR_WITH_LC, head = dat && ty == DT_VOICE_LC_HEADER;
 		if (!raw && ((pv && !(d == 9990 && strstr(n.host, "brandmeister"))) || (!pv && d == 4000))) return; rfSrc = a;
 		if ((head || !dat) && (!on || id != sid)) {
-			if (n.tg && d != 4000 && (!pv || !raw)) tune(d); start(id, std::to_string(a), (pv ? "" : "TG ") + std::to_string(d)); rf = true;
+			if (n.tg && d != 4000 && (!pv || !raw)) tune(d); start(id, std::to_string(a), (pv ? "" : "TG ") + std::to_string(d)); rf = s_keyed = true;
 			if (!raw) { uint8_t h[12] = {uint8_t(pv ? 3 : 0), 0, 0, b[8], b[9], b[10], b[5], b[6], b[7]}; rw(0x0911, h, 12); }
 		}
 		if (raw) { id4(b + 11); b[15] |= 0x80; tx(b, 55); } else if (!dat) { uint8_t v[27]; pack(v, b + 20); rw(0x0920, v, 27); }
@@ -392,7 +392,7 @@ struct Session {
 	void txBegin() {
 		if (talking || on || (*lk) != 2 || (dmr() && !home) || (isNum(n.kind) && !uid)) return; if (n.tg) tune(home); if (!dmr()) { talking = true; txK = 0; txFn = 0; txId = esp_random(); txT0 = txLast = ms(); hasEnd = false;
 			if (n.kind == NXDNK) nxTx(1, nullptr, uid, 0); if (n.kind == DSTARK) { txId &= 0xFFFF; uint8_t y[12]; pad(y, n.call, 8); memcpy(y + 8, "WEB ", 4); dsSend(txId, y); } if (isNum(n.kind)) netActivity(mode(), 0, std::to_string(uid).c_str(), ("TG " + std::to_string(n.tg)).c_str(), nullptr, true); else netActivity(mode(), 0, n.call, n.kind == M17K ? refl.c_str() : n.kind == DSTARK ? (dsRef() + " " + n.module).c_str() : "ALL", nullptr, true); printf("### PTT: %s\n", n.name); return; }
-		talking = true; rec(0, nullptr); txT0 = txLast = ms(); uint32_t f = person(); txH.begin(f, home, priv());
+		talking = s_keyed = true; rec(0, nullptr); txT0 = txLast = ms(); uint32_t f = person(); txH.begin(f, home, priv());
 		if (n.kind == ODTPK) { uint8_t h[12] = {uint8_t(priv() ? 3 : 0), 0, 0, uint8_t(home >> 16), uint8_t(home >> 8), uint8_t(home), uint8_t(f >> 16), uint8_t(f >> 8), uint8_t(f)}; rw(0x0911, h, 12); } else for (int i = 0; i < 2; i++) hbp(DT_VOICE_LC_HEADER, nullptr);
 		netActivity(mode(), 2, std::to_string(f).c_str(), ("TG " + std::to_string(home)).c_str(), nullptr, true); printf("### PTT: TG %u\n", (unsigned)home);
 	}
@@ -415,6 +415,15 @@ struct Session {
 		if (n.kind != DMRK || step < 5 || !home || on || talking) return; txBegin(); int64_t t = ms();
 		for (int i = 0; i < 6; i++) { hbp(0, DMR_SILENCE_DATA + 2); t += 60; int64_t w = t - ms(); if (w > 0) vTaskDelay(pdMS_TO_TICKS(w)); } txEnd();
 	}
+	// Al dejar un TG (otro canal o desconectar): llamada corta al 4000, que suelta en el servidor los TG que se quedan puestos al hablar.
+	// Solo si se ha hablado desde la ultima vez, o al desconectar: el servidor contesta con un aviso de voz que tapa unos segundos el TG nuevo.
+	// Por ODTP en BrandMeister no hace falta: alli solo hay lo que se pide en cada sesion.
+	bool leaving() { if (aux >= 0 || !dmr() || (*lk) != 2 || !home || home == 4000 || gen == s_gen) return false; xSemaphoreTake(s_m, portMAX_DELAY); int c = s_cfg->cur; const Net* w = c == TMP ? &s_tmp : c >= 0 && c < NETS ? &s_cfg->n[c] : nullptr; bool y = !w || !s_keyed ? !w : !isDmr(w->kind) || strcmp(w->host, n.host) || w->port != n.port || sayTg(*w) != home; xSemaphoreGive(s_m); return y; }
+	void unlink() {
+		if (n.kind == ODTPK) { if (strstr(n.host, "brandmeister")) return; uint32_t f = person(); uint8_t h[12] = {0, 0, 0, 0, 4000 >> 8, 4000 & 255, uint8_t(f >> 16), uint8_t(f >> 8), uint8_t(f)}; rw(0x0911, h, 12); vTaskDelay(pdMS_TO_TICKS(60)); rw(0x0912, nullptr, 0); }
+		else { txH.begin(person(), 4000, false); for (int i = 0; i < 2; i++) hbp(DT_VOICE_LC_HEADER, nullptr); for (int i = 0; i < 6; i++) { vTaskDelay(pdMS_TO_TICKS(60)); hbp(0, DMR_SILENCE_DATA + 2); } vTaskDelay(pdMS_TO_TICKS(60)); hbp(DT_TERMINATOR_WITH_LC, nullptr); }
+		s_keyed = false; vTaskDelay(pdMS_TO_TICKS(60)); printf("### escucha: TG %u suelto (4000)\n", (unsigned)home);
+	}
 	void run() {
 		const void* me = this; (*lk) = 1; if (!open()) { if (aux < 0) s_runGen = gen; printf("### escucha: no encuentro %s\n", n.host); for (int i = 0; i < 100 && alive(); i++) vTaskDelay(100); return; }
 		t0 = ms(); home = sayTg(n); if (n.kind == P25K) { std::string c; listenOwner(c, uid); } else if (n.kind == NXDNK) uid = s_nxid; if (aux < 0) { s_via = n.kind; s_tg = dmr() ? home : isNum(n.kind) ? uid : 1; s_txLen = n.kind == M17K ? 16 : n.kind == YSFK ? 120 : n.kind == NXDNK ? 28 : n.kind == DSTARK ? 27 : 33; xQueueReset(s_txq); s_runGen = gen; } if (n.kind == DSTARK) dsAuth(); rOpen(); hello();
@@ -436,7 +445,7 @@ struct Session {
 			else { if (step >= 5 && t - lastPoll > 5000) { lastPoll = t; uint8_t p[11]; memcpy(p, "RPTPING", 7); id4(p + 7); tx(p, 11); }
 				if (step < 5 && t - lastTx > (fails ? (fails > 3 ? 300000 : 30000) : 10000)) hello(); if (step >= 5 && t - lastRx > 60000) break; }
 		}
-		txEnd(); rfEnd(); if (aux < 0) { if (gen != s_gen) xQueueReset(s_q); s_txOn = s_busy = false; s_tg = 0; } stop(); bye(); rClose(); s_airWho[sl].compare_exchange_strong(me, nullptr);
+		txEnd(); rfEnd(); if (leaving()) unlink(); if (aux < 0) { if (gen != s_gen) xQueueReset(s_q); s_txOn = s_busy = false; s_tg = 0; } stop(); bye(); rClose(); s_airWho[sl].compare_exchange_strong(me, nullptr);
 	}
 };
 // ---- que redes DMR lleva cada tarea del walkie. Una por servidor, y no la que ya tiene abierta la web: no admiten dos veces el mismo ID.
@@ -525,6 +534,8 @@ static esp_err_t netsSet(httpd_req_t* r) {
 	const cJSON* c = cJSON_GetObjectItem(j, "cur"); if (ok && cJSON_IsNumber(c)) { if (c->valueint < -1 || c->valueint >= NETS || (c->valueint >= 0 && !s_cfg->n[c->valueint].kind)) ok = false; else s_cfg->cur = c->valueint; }
 	bool st = ok && save(); xSemaphoreGive(s_m); cJSON_Delete(j); if (!ok) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Datos no validos"); if (!st) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "Fallo interno de la placa; prueba otra vez"); s_gen++; httpd_resp_sendstr(r, "ok"); if (nx && modemOn()) { vTaskDelay(pdMS_TO_TICKS(500)); esp_restart(); } return ESP_OK;      // MMDVMHost lee el ID al arrancar
 }
+unsigned listenLink(std::string& name) { name.clear(); xSemaphoreTake(s_m, portMAX_DELAY); if (const Net* w = webNet(); w && w->kind) { name = w->name; std::string tg = std::to_string(sayTg(*w)); if (tg != "0" && name.find(tg) == std::string::npos) name += " TG " + tg; } xSemaphoreGive(s_m); return linkNow(); }
+unsigned listenLinkVer() { return s_gen * 4 + linkNow(); }
 uint32_t listenNxdn() { return s_nxid; }
 bool listenSaved(const char* h, uint16_t p) { xSemaphoreTake(s_m, portMAX_DELAY); bool y = false; for (int i = 0; i < NETS; i++) y |= s_cfg->n[i].kind == YSFK && s_cfg->n[i].port == p && !strcasecmp(s_cfg->n[i].host, h); xSemaphoreGive(s_m); return y; }
 bool listenYsf(std::string& h, uint16_t& p, std::string& name) { xSemaphoreTake(s_m, portMAX_DELAY); Net* w = webNet(); bool y = w && w->kind == YSFK; if (y) { h = w->host; p = w->port; name = !strncmp(w->name, "YSF ", 4) ? w->name + 4 : w->name; } xSemaphoreGive(s_m); return y; }

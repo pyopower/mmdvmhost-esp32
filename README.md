@@ -141,7 +141,7 @@ Cómo funciona:
 - **Tecla WIRES-X (YSF):** el walkie recibe la lista de reflectores YSF de la placa, puede buscar por nombre, conectar y desconectar, aunque en la web tengas elegido otro modo. Salen primero los que tengas guardados; el walkie solo alcanza los 999 primeros, así que para el resto usa la búsqueda. No es la red WIRES-X de Yaesu, que es cerrada: son los reflectores YSF de siempre.
 - **D-Star:** en el walkie pon `RPT1` = tu indicativo con una **B** en la octava posición, `RPT2` = tu indicativo con una **G** en la octava y `UR` = `CQCQCQ`. Aunque el hotspot sea símplex, el canal debe ir en modo repetidor (DUP) con desplazamiento 0.
 - **Reflectores REF:** tu indicativo tiene que estar registrado en D-Star (dstargateway.org). Los DCS, XLX y XRF no lo piden.
-- **NXDN** necesita tu NXDN ID: escríbelo en la radio web, en **Cambiar**, al elegir un reflector NXDN. P25 usa tu DMR ID.
+- **NXDN** necesita tu NXDN ID: escríbelo en la radio web, en **Cambiar canal**, al elegir un reflector NXDN. P25 usa tu DMR ID.
 - De fábrica **solo entra tu propio indicativo o DMR ID**. Se puede abrir a otros en el mismo apartado.
 - Lo que dices desde el navegador va a la red, no a la radio.
 

@@ -30,6 +30,7 @@ static std::string state() {
 	std::string o = "{\"firmware\":"; js(o, s.fw); o += ",\"station\":{\"call\":"; js(o, s.call); o += ",\"id\":\"" + std::to_string(s.id) + "\",\"location\":"; js(o, s.loc);
 	o += ",\"rx\":" + std::to_string(s.rx) + ",\"tx\":" + std::to_string(s.tx) + ",\"modes\":{\"D-Star\":" + b(s.dstar) + ",\"DMR\":" + b(s.dmr) + ",\"YSF\":" + b(s.ysf) + ",\"P25\":" + b(s.p25) + ",\"NXDN\":" + b(s.nxdn) + ",\"M17\":" + b(s.m17) + ",\"POCSAG\":" + b(dapnetOn() || buscaRev() >= 0) + "},\"duplex\":" + b(s.duplex) + ",\"sfr\":" + b(s.sfr) + ",\"control\":false,\"temp\":";
 	if (s_ts && temperature_sensor_get_celsius(s_ts, &t) == ESP_OK) { snprintf(n, sizeof n, "%.0f", t); o += n; } else o += "null";
+	{ std::string c; unsigned k = listenLink(c); o += "},\"link\":{\"state\":" + std::to_string(k) + ",\"name\":"; js(o, c.c_str()); }
 	o += "},\"mode\":\"Idle\",\"source\":\"esp32\",\"names\":{\"dmr\":1,\"nxdn\":1},\"heard\":["; bool f = true;
 	activitySnapshot([&](const Activity& a) {
 		if (!f) o += ','; f = false; o += "{\"time\":" + std::to_string((long long)now - up + a.startS) + ",\"mode\":"; js(o, a.mode); if (a.slot) o += ",\"slot\":\"" + std::to_string(a.slot) + "\"";
@@ -44,7 +45,7 @@ static httpd_req_t* s_view[VIEWERS]; static bool s_new[VIEWERS]; static Semaphor
 static void liveTask(void*) {
 	unsigned ver = 0; int64_t ka = 0;
 	for (;;) {
-		vTaskDelay(pdMS_TO_TICKS(100)); unsigned v = activityVersion() + namesVersion(); int64_t t = esp_timer_get_time(); bool beat = t - ka > 15000000, any = false;
+		vTaskDelay(pdMS_TO_TICKS(100)); unsigned v = activityVersion() + namesVersion() + listenLinkVer() * 1000003u; int64_t t = esp_timer_get_time(); bool beat = t - ka > 15000000, any = false;
 		xSemaphoreTake(s_vm, portMAX_DELAY); for (int i = 0; i < VIEWERS; i++) any |= s_view[i] && (s_new[i] || v != ver || beat); std::string msg; if (any) msg = "event: state\ndata: " + state() + "\n\n";
 		for (int i = 0; i < VIEWERS; i++) { if (!s_view[i] || !(s_new[i] || v != ver || beat)) continue; s_new[i] = false; if (httpd_resp_send_chunk(s_view[i], msg.data(), msg.size()) != ESP_OK) { httpd_sess_trigger_close(s_view[i]->handle, httpd_req_to_sockfd(s_view[i])); httpd_req_async_handler_complete(s_view[i]); s_view[i] = nullptr; } }
 		xSemaphoreGive(s_vm); ver = v; if (beat) ka = t;
