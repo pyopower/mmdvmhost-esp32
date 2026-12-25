@@ -2,6 +2,7 @@
 #include "listen.h"
 #include "net.h"
 #include "modem.h"
+#include "names.h"
 #include "port.h"
 #include "M17.h"
 #include "DMREmbeddedData.h"
@@ -145,7 +146,9 @@ struct Session {
 	bool dmr() const { return isDmr(n.kind); } uint32_t seq = 0, rtSeq = 0; bool heard = false, in = false, asked = false; int64_t t0 = 0;
 	const char* mode() const { return n.kind == M17K ? "M17" : n.kind == YSFK ? "YSF" : n.kind == P25K ? "P25" : n.kind == NXDNK ? "NXDN" : n.kind == DSTARK ? "D-Star" : "DMR"; }
 	void tx(const void* d, size_t l) { sendto(fd, d, l, 0, (sockaddr*)&to, sizeof to); lastTx = ms(); }
-	void event() { if (aux >= 0) return; char b[200]; int l = snprintf(b, sizeof b, "{\"on\":%s,\"mode\":\"%s\",\"src\":\"%s\",\"dst\":\"%s\",\"ta\":\"%s\"}", on ? "true" : "false", mode(), src.c_str(), dst.c_str(), ta.c_str()); if (l < (int)sizeof b) push(true, b, l); }
+	unsigned nv = 0;
+	// Sin Talker Alias se manda el indicativo y el nombre de radioid.net, si se saben; run() lo repite cuando llegan.
+	void event() { if (aux >= 0) return; std::string ta = this->ta, c, f; nv = namesVersion(); if (on && ta.empty() && nameGet(src.c_str(), n.kind == NXDNK, c, f)) ta = f.empty() ? c : c + " " + f; char b[200]; int l = snprintf(b, sizeof b, "{\"on\":%s,\"mode\":\"%s\",\"src\":\"%s\",\"dst\":\"%s\",\"ta\":\"%s\"}", on ? "true" : "false", mode(), src.c_str(), dst.c_str(), ta.c_str()); if (l < (int)sizeof b) push(true, b, l); }
 	void start(uint32_t id, const std::string& a, const std::string& b) { stop(); on = true; if (aux < 0) rec(1, nullptr); sid = id; src = a; dst = b; ta.clear(); emb.reset(); lastVoice = ms(); act(src.c_str(), dst.c_str(), nullptr, true); event(); }
 	void stop() { if (!on) return; on = false; if (out) { out = false; outF(DT_TERMINATOR_WITH_LC, nullptr); } act("", "", nullptr, false); event(); }
 	void voice(const uint8_t* d, size_t l) { lastVoice = ms(); if (aux >= 0) return; uint8_t b[160]; if (dmr()) rec(1, d); b[0] = dmr() ? DMRK : n.kind; memcpy(b + 1, d, l); push(false, b, l + 1); }
@@ -415,6 +418,7 @@ struct Session {
 			if (rs >= 0) { fd_set q; FD_ZERO(&q); FD_SET(fd, &q); FD_SET(rs, &q); timeval w = {0, 20000}; select((fd > rs ? fd : rs) + 1, &q, nullptr, nullptr, &w); rfPump(); }
 			uint8_t b[512]; int l = recv(fd, b, sizeof b, rs >= 0 ? MSG_DONTWAIT : 0); int64_t t = ms();
 			if (l >= 4) { lastRx = t; if (n.kind == M17K) rxM17(b, l); else if (n.kind == YSFK) rxYSF(b, l); else if (n.kind == P25K) rxP25(b, l); else if (n.kind == NXDNK) rxNXDN(b, l); else if (n.kind == DSTARK) rxDS(b, l); else if (n.kind == ODTPK) { heard = true; rxODTP(b, l); } else rxDMR(b, l); }
+			if (on && aux < 0 && ta.empty() && nv != namesVersion()) event();
 			if (on && t - lastVoice > 1500) { if (rf) rfEnd(); else stop(); }
 			if (aux < 0 && s_kick.exchange(false)) kick(); txPump();
 			if (n.kind == M17K) { if ((*lk) != 2 && t - lastTx > ((*lk) == 3 ? 30000 : 5000)) hello(); if ((*lk) == 2 && t - lastRx > 30000) break; }

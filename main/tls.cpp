@@ -38,7 +38,7 @@ static std::string generate() {
 }
 httpd_handle_t tlsStart() {
 	static std::string pem; pem = load(USR); if (!valid(pem)) { pem = load(OWN); if (!valid(pem)) { pem = generate(); if (!valid(pem) || !store(OWN, pem)) { printf("### https: no se pudo crear el certificado\n"); return nullptr; } printf("### https: certificado nuevo de esta placa\n"); } }
-	httpd_ssl_config_t c = HTTPD_SSL_CONFIG_DEFAULT(); c.httpd.max_uri_handlers = 40; c.httpd.max_open_sockets = 6; c.httpd.core_id = 0; c.httpd.send_wait_timeout = 3; c.servercert = c.prvtkey_pem = (const uint8_t*)pem.c_str(); c.servercert_len = c.prvtkey_len = pem.size() + 1;
+	httpd_ssl_config_t c = HTTPD_SSL_CONFIG_DEFAULT(); c.httpd.max_uri_handlers = 44; c.httpd.max_open_sockets = 6; c.httpd.core_id = 0; c.httpd.send_wait_timeout = 3; c.servercert = c.prvtkey_pem = (const uint8_t*)pem.c_str(); c.servercert_len = c.prvtkey_len = pem.size() + 1;
 	httpd_handle_t h = nullptr; esp_err_t e = httpd_ssl_start(&h, &c); printf("### https: %s\n", esp_err_to_name(e)); return e == ESP_OK ? h : nullptr;
 }
 // Certificado del usuario: certificado, intermedios y clave seguidos. Vacio = volver al propio.

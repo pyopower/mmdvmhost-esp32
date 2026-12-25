@@ -25,6 +25,7 @@ Se puede usar de dos maneras:
 - Buscador único de TG y reflectores, canales guardados y últimos escuchados.
 - Páginas en español e inglés.
 - Instalador web, asistente de primer arranque desde el móvil y actualización por WiFi.
+- Muestra el indicativo y el nombre de quien habla, y avisa cuando hay versión nueva para instalarla con un botón.
 - Hotspot con un módem MMDVM: une tu walkie con varias redes DMR a la vez, por prefijo, y con reflectores YSF, D-Star, M17, P25 y NXDN (ver más abajo).
 
 ## Cómo se ve
@@ -93,7 +94,9 @@ No abras la placa a internet: está pensada para tu red de casa.
 
 **DNS:** la placa usa el de tu router. Solo si no contesta o no encuentra un nombre, pregunta a los de Cloudflare (1.1.1.1 y 1.0.0.1).
 
-**Actualizar:** en Ajustes, con el fichero `mmdvmhost-esp32.bin`, o `mmdvmhost-esp32-r8.bin` si es R8 (no el completo). Conserva los ajustes.
+**Actualizar:** cuando hay versión nueva, **Ajustes** aparece con un punto. Entra y pulsa **Actualizar ahora**: el navegador la descarga y se la pasa a la placa, sin perder los ajustes. Desde una versión anterior a la 0.7.0, hazlo una vez a mano: en Ajustes, con el fichero `mmdvmhost-esp32.bin`, o `mmdvmhost-esp32-r8.bin` si es R8 (no el completo).
+
+**Indicativos y nombres:** en DMR, P25 y NXDN, si una estación no manda su nombre, la placa pregunta por su ID a [radioid.net](https://radioid.net) y lo recuerda. Solo envía ese número. Se puede desactivar en Ajustes.
 
 ## Conectar un módem MMDVM
 

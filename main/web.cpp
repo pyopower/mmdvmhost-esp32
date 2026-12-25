@@ -2,6 +2,8 @@
 #include "port.h"
 #include "net.h"
 #include "modem.h"
+#include "names.h"
+#include "esp_app_desc.h"
 #include "listen.h"
 #include "tls.h"
 #include "esp_http_server.h"
@@ -29,7 +31,8 @@ static std::string state() {
 	o += "},\"mode\":\"Idle\",\"source\":\"esp32\",\"names\":{\"dmr\":1,\"nxdn\":1},\"heard\":["; bool f = true;
 	activitySnapshot([&](const Activity& a) {
 		if (!f) o += ','; f = false; o += "{\"time\":" + std::to_string((long long)now - up + a.startS) + ",\"mode\":"; js(o, a.mode); if (a.slot) o += ",\"slot\":\"" + std::to_string(a.slot) + "\"";
-		o += a.origin[0] == 'R' ? ",\"src\":\"RF\"" : ",\"src\":\"RED\""; o += ",\"from\":"; js(o, a.src); o += ",\"to\":"; js(o, a.dst); if (a.ta[0]) { o += ",\"name\":"; js(o, a.ta); }
+		o += a.origin[0] == 'R' ? ",\"src\":\"RF\"" : ",\"src\":\"RED\""; std::string call, name; bool known = !a.ta[0] && nameGet(a.src, !strcmp(a.mode, "NXDN"), call, name);      // con Talker Alias no se pregunta
+		o += ",\"from\":"; js(o, known ? call.c_str() : a.src); if (known) { o += ",\"id\":"; js(o, a.src); } o += ",\"to\":"; js(o, a.dst); if (known || a.ta[0]) { o += ",\"name\":"; js(o, known ? name.c_str() : a.ta); }
 		if (a.active) o += ",\"active\":true"; else { snprintf(n, sizeof n, ",\"active\":false,\"secs\":%u,\"ber\":%.1f", a.durS, a.ber); o += n; } if (a.rssi) o += ",\"rssi\":" + std::to_string(a.rssi); o += '}'; });
 	return o + "]}";
 }
@@ -39,7 +42,7 @@ static httpd_req_t* s_view[VIEWERS]; static bool s_new[VIEWERS]; static Semaphor
 static void liveTask(void*) {
 	unsigned ver = 0; int64_t ka = 0;
 	for (;;) {
-		vTaskDelay(pdMS_TO_TICKS(100)); unsigned v = activityVersion(); int64_t t = esp_timer_get_time(); bool beat = t - ka > 15000000, any = false;
+		vTaskDelay(pdMS_TO_TICKS(100)); unsigned v = activityVersion() + namesVersion(); int64_t t = esp_timer_get_time(); bool beat = t - ka > 15000000, any = false;
 		xSemaphoreTake(s_vm, portMAX_DELAY); for (int i = 0; i < VIEWERS; i++) any |= s_view[i] && (s_new[i] || v != ver || beat); std::string msg; if (any) msg = "event: state\ndata: " + state() + "\n\n";
 		for (int i = 0; i < VIEWERS; i++) { if (!s_view[i] || !(s_new[i] || v != ver || beat)) continue; s_new[i] = false; if (httpd_resp_send_chunk(s_view[i], msg.data(), msg.size()) != ESP_OK) { httpd_sess_trigger_close(s_view[i]->handle, httpd_req_to_sockfd(s_view[i])); httpd_req_async_handler_complete(s_view[i]); s_view[i] = nullptr; } }
 		xSemaphoreGive(s_vm); ver = v; if (beat) ka = t;
@@ -55,7 +58,13 @@ static esp_err_t root(httpd_req_t* r) {
 	if (!netConfigured()) { httpd_resp_set_status(r, "302 Found"); httpd_resp_set_hdr(r, "Location", "/config"); return httpd_resp_send(r, nullptr, 0); }
 	httpd_resp_set_type(r, "text/html; charset=utf-8"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); return httpd_resp_send(r, (const char*)html_a, html_b - html_a); }
 static esp_err_t stat(httpd_req_t* r) { std::string s = state(); httpd_resp_set_type(r, "application/json"); httpd_resp_set_hdr(r, "Cache-Control", "no-store"); return httpd_resp_send(r, s.data(), s.size()); }
-static esp_err_t sys(httpd_req_t* r) { char b[200]; int n = snprintf(b, sizeof b, "{\"up\":%u,\"reset\":%d,\"heap\":%u,\"min\":%u,\"psram\":%u,\"part\":\"%s\"}", unsigned(esp_timer_get_time() / 1000000), esp_reset_reason(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), esp_ota_get_running_partition()->label); httpd_resp_set_type(r, "application/json"); return httpd_resp_send(r, b, n); }
+static esp_err_t sys(httpd_req_t* r) { char b[260];
+#ifdef CONFIG_SPIRAM_MODE_OCT
+	const char* hw = "-r8";
+#else
+	const char* hw = "";
+#endif
+	int n = snprintf(b, sizeof b, "{\"app\":\"%s\",\"hw\":\"%s\",\"up\":%u,\"reset\":%d,\"heap\":%u,\"min\":%u,\"psram\":%u,\"part\":\"%s\"}", esp_app_get_description()->version, hw, unsigned(esp_timer_get_time() / 1000000), esp_reset_reason(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), esp_ota_get_running_partition()->label); httpd_resp_set_type(r, "application/json"); return httpd_resp_send(r, b, n); }
 static esp_err_t logs(httpd_req_t* r) { if (!netAuth(r)) return ESP_OK; std::string s; logSnapshot(s); httpd_resp_set_type(r, "text/plain; charset=utf-8"); return httpd_resp_send(r, s.data(), s.size()); }
 static esp_err_t update(httpd_req_t* r) {
 	if (!netAuth(r)) return ESP_OK;
@@ -69,13 +78,13 @@ static esp_err_t update(httpd_req_t* r) {
 static void routes(httpd_handle_t h) {
 	const httpd_uri_t u[] = { {"/panel", HTTP_GET, root, nullptr}, {"/api.php", HTTP_GET, stat, nullptr}, {"/live/stream", HTTP_GET, stream, nullptr}, {"/api/sys", HTTP_GET, sys, nullptr}, {"/api/log", HTTP_GET, logs, nullptr}, {"/api/update", HTTP_POST, update, nullptr} };
 	for (auto& x : u) httpd_register_uri_handler(h, &x);
-	listenStart(h); tlsRegister(h); netRegister(h); modemRegister(h);
+	listenStart(h); namesRegister(h); tlsRegister(h); netRegister(h); modemRegister(h);
 }
 void webStart() {
 	temperature_sensor_config_t tc = TEMPERATURE_SENSOR_CONFIG_DEFAULT(10, 80); if (temperature_sensor_install(&tc, &s_ts) == ESP_OK) temperature_sensor_enable(s_ts);
-	httpd_handle_t h; httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.stack_size = 6144; c.lru_purge_enable = true; c.max_open_sockets = 7; c.max_uri_handlers = 40; c.core_id = 0; c.send_wait_timeout = 3;
+	httpd_handle_t h; httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.stack_size = 6144; c.lru_purge_enable = true; c.max_open_sockets = 7; c.max_uri_handlers = 44; c.core_id = 0; c.send_wait_timeout = 3;
 	s_vm = xSemaphoreCreateMutex(); if (httpd_start(&h, &c) != ESP_OK) return;
-	listenInit(); routes(h);
+	listenInit(); namesInit(); routes(h);
 	// Aparte: crear el certificado pide mucha mas pila que la del arranque.
 	xTaskCreatePinnedToCore([](void*) { if (httpd_handle_t t = tlsStart()) routes(t); printf("### https: pila libre %u\n", (unsigned)uxTaskGetStackHighWaterMark(nullptr)); vTaskDelete(nullptr); }, "https", 12288, nullptr, 3, nullptr, 0); xTaskCreatePinnedToCore(liveTask, "panel", 6144, nullptr, 3, nullptr, 0);
 }
