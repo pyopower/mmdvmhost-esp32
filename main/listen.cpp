@@ -438,25 +438,28 @@ struct Session {
 };
 // ---- que redes DMR lleva cada tarea del walkie. Una por servidor, y no la que ya tiene abierta la web: no admiten dos veces el mismo ID.
 static Net* webNet() { int c = s_cfg->cur; return c == TMP ? &s_tmp : c >= 0 && c < NETS ? &s_cfg->n[c] : nullptr; }
+static bool sameSrv(const Net& a, const Net& b) { return a.port == b.port && !strcmp(a.host, b.host); }
+// ODTP va siempre por el 54006: con otro puerto en la red, ahi podria responder otro servidor de la misma maquina.
+static void noOdtp(Net& n, bool fell) { if (n.kind == ODTPK && (fell || n.port != 62031)) n.kind = DMRK; }
 static bool usable(int i) { return s_pre[i] && isDmr(s_cfg->n[i].kind); }
 static int auxNet(int k) {      // con s_m cogido
 	if (!modemOn()) return -1; Net* w = webNet();
-	for (int i = 0; i < NETS; i++) { if (!usable(i) || (w && isDmr(w->kind) && !strcmp(w->host, s_cfg->n[i].host))) continue; bool dup = false; for (int q = 0; q < i; q++) dup |= usable(q) && !strcmp(s_cfg->n[q].host, s_cfg->n[i].host); if (!dup && k-- == 0) return i; } return -1;
+	for (int i = 0; i < NETS; i++) { if (!usable(i) || (w && isDmr(w->kind) && sameSrv(*w, s_cfg->n[i]))) continue; bool dup = false; for (int q = 0; q < i; q++) dup |= usable(q) && sameSrv(s_cfg->n[q], s_cfg->n[i]); if (!dup && k-- == 0) return i; } return -1;
 }
 static Net s_auxN[AUX]; static int s_auxI[AUX]; static uint8_t s_auxP[AUX]; static std::atomic<bool> s_auxOn[AUX];
 static bool auxSame(int k, const Net&) { xSemaphoreTake(s_m, portMAX_DELAY); int i = auxNet(k); bool ok = i >= 0 && i == s_auxI[k] && s_pre[i] == s_auxP[k] && !memcmp(&s_cfg->n[i], &s_auxN[k], sizeof(Net)); xSemaphoreGive(s_m); return ok; }
 static void auxTask(void* a) {
 	int k = int(intptr_t(a)); uint32_t good = 0, fall = 0; vTaskDelay(pdMS_TO_TICKS(1000 + 300 * k));
 	for (;;) { vTaskDelay(pdMS_TO_TICKS(700)); if (!netUp()) continue; Session* s = nullptr; int i;
-		xSemaphoreTake(s_m, portMAX_DELAY); i = auxNet(k); if (i >= 0) { bool busy = false; for (int q = 0; q < AUX; q++) busy |= q != k && s_auxOn[q] && !strcmp(s_auxN[q].host, s_cfg->n[i].host); if (busy) i = -1; }
+		xSemaphoreTake(s_m, portMAX_DELAY); i = auxNet(k); if (i >= 0) { bool busy = false; for (int q = 0; q < AUX; q++) busy |= q != k && s_auxOn[q] && sameSrv(s_auxN[q], s_cfg->n[i]); if (busy) i = -1; }
 		if (i >= 0) { if (i != s_auxI[k] || memcmp(&s_auxN[k], &s_cfg->n[i], sizeof(Net))) good = fall = 0; s_auxI[k] = i; s_auxN[k] = s_cfg->n[i]; s_auxP[k] = s_pre[i]; s_auxOn[k] = true; } xSemaphoreGive(s_m); if (i < 0) continue;
-		s = new Session; s->n = s_auxN[k]; s->pre = s_auxP[k]; s->aux = k; s->gen = 1; s->good = &good; s->fall = &fall; s->lk = &s_rl[i]; if (s->n.kind == ODTPK && fall == 1) s->n.kind = DMRK; s->run(); delete s; s_rl[i] = 0; s_auxOn[k] = false; }
+		s = new Session; s->n = s_auxN[k]; s->pre = s_auxP[k]; s->aux = k; s->gen = 1; s->good = &good; s->fall = &fall; s->lk = &s_rl[i]; noOdtp(s->n, fall == 1); s->run(); delete s; s_rl[i] = 0; s_auxOn[k] = false; }
 }
 static void listenTask(void*) {
 	for (;;) { vTaskDelay(pdMS_TO_TICKS(500)); if (!netUp()) { s_link = 0; continue; }
-		Session* s = new Session; xSemaphoreTake(s_m, portMAX_DELAY); int c = s_cfg->cur; Net* w = c == TMP ? &s_tmp : c >= 0 && c < NETS ? &s_cfg->n[c] : nullptr; bool go = w && w->kind; if (go) s->n = *w; s_kick = false; if (s->n.kind == ODTPK && s_fall == s_gen) s->n.kind = DMRK; s->gen = s_gen;
-		if (go && s->dmr() && modemOn()) { bool def = false; for (int i = 0; i < NETS; i++) if (usable(i)) { def |= s_pre[i] == DEFR; if (!s->pre && !strcmp(s_cfg->n[i].host, w->host)) s->pre = s_pre[i]; } if (!def) { s->all = true; if (!s->pre) s->pre = DEFR; } }
-		xSemaphoreGive(s_m); for (int t = 0; go && t < 30; t++) { bool busy = false; for (int q = 0; q < AUX; q++) busy |= s_auxOn[q] && s->dmr() && !strcmp(s_auxN[q].host, s->n.host); if (!busy) break; vTaskDelay(100); }
+		Session* s = new Session; xSemaphoreTake(s_m, portMAX_DELAY); int c = s_cfg->cur; Net* w = c == TMP ? &s_tmp : c >= 0 && c < NETS ? &s_cfg->n[c] : nullptr; bool go = w && w->kind; if (go) s->n = *w; s_kick = false; noOdtp(s->n, s_fall == s_gen); s->gen = s_gen;
+		if (go && s->dmr() && modemOn()) { bool def = false; for (int i = 0; i < NETS; i++) if (usable(i)) { def |= s_pre[i] == DEFR; if (!s->pre && sameSrv(s_cfg->n[i], *w)) s->pre = s_pre[i]; } if (!def) { s->all = true; if (!s->pre) s->pre = DEFR; } }
+		xSemaphoreGive(s_m); for (int t = 0; go && t < 30; t++) { bool busy = false; for (int q = 0; q < AUX; q++) busy |= s_auxOn[q] && s->dmr() && sameSrv(s_auxN[q], s->n); if (!busy) break; vTaskDelay(100); }
 		if (go) s->run(); else { s_link = 0; s_runGen = s->gen; } delete s; }
 }
 // ---------------------------------------------------------------- web

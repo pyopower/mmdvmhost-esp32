@@ -21,6 +21,7 @@ Se puede usar de dos maneras:
 ## Qué hace
 
 - Escuchar y hablar desde el navegador en **DMR** (ADN Systems, BrandMeister, TGIF), **YSF**, **D-Star** (REF, XRF, DCS y XLX), **M17**, **P25** y **NXDN**.
+- También **servidores DMR propios** (ADN, FreeDMR, HBlink y similares): en Ajustes, Añadir red, «Otro servidor DMR».
 - Tiempo máximo de 3 minutos por cambio, con tonos de aviso en los últimos 10 segundos.
 - Buscador único de TG y reflectores, canales guardados y últimos escuchados.
 - Páginas en español e inglés.
