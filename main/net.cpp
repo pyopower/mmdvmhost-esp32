@@ -9,6 +9,7 @@
 #include "esp_mac.h"
 #include "esp_system.h"
 #include "driver/gpio.h"
+#include "driver/uart.h"
 #include "lwip/sockets.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
@@ -185,11 +186,20 @@ static void cableLine(char* b) {
 	if (!no) langSave(str("lang"));
 	if (!no) no = wifiSave(str("ssid"), str("pass")); cJSON_Delete(j); if (no) cJSON_AddStringToObject(o, "error", no); else cJSON_AddTrueToObject(o, "ok"); cableSay(o); if (!no) wifiGo();
 }
+// Por el USB de la placa y, en las que tienen dos, por el del conversor serie (UART0): este sigue cuando el otro lleva el modem.
+struct Cable { char* b; size_t n; bool skip; };
+static const size_t CABLE_N = 2048;
+static void cableFeed(Cable& c, const uint8_t* t, int k) {
+	for (int i = 0; c.b && i < k; i++) { if (t[i] == '\n' || t[i] == '\r') { c.b[c.n] = 0; if (c.n && !c.skip) cableLine(c.b); memset(c.b, 0, c.n); c.n = 0; c.skip = false; } else if (c.n < CABLE_N - 1) c.b[c.n++] = t[i]; else c.skip = true; }
+}
 static void cableTask(void*) {
 	langLoad(); vTaskDelay(pdMS_TO_TICKS(3000));      // que haya arrancado todo lo demas
-	const size_t N = 2048; char* b = (char*)heap_caps_malloc(N, MALLOC_CAP_SPIRAM); size_t n = 0; bool skip = false;
-	for (;;) { uint8_t t[64]; int k = usb_serial_jtag_ll_read_rxfifo(t, sizeof t); if (k <= 0) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }
-		for (int i = 0; b && i < k; i++) { if (t[i] == '\n' || t[i] == '\r') { b[n] = 0; if (n && !skip) cableLine(b); memset(b, 0, n); n = 0; skip = false; } else if (n < N - 1) b[n++] = t[i]; else skip = true; } }
+	Cable usb = { (char*)heap_caps_malloc(CABLE_N, MALLOC_CAP_SPIRAM), 0, false }, ser = { (char*)heap_caps_malloc(CABLE_N, MALLOC_CAP_SPIRAM), 0, false };
+	const bool uart = uart_driver_install(UART_NUM_0, 2048, 0, 0, nullptr, 0) == ESP_OK;
+	for (;;) { uint8_t t[64];
+		int k = usb_serial_jtag_ll_read_rxfifo(t, sizeof t); if (k > 0) cableFeed(usb, t, k);
+		int u = uart ? uart_read_bytes(UART_NUM_0, t, sizeof t, 0) : 0; if (u > 0) cableFeed(ser, t, u);
+		if (k <= 0 && u <= 0) vTaskDelay(pdMS_TO_TICKS(20)); }
 }
 static esp_err_t wifiSet(httpd_req_t* r) {
 	if (!netAuth(r)) return ESP_OK;
