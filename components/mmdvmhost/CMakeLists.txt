@@ -4,6 +4,6 @@ list(FILTER HOST_SRCS EXCLUDE REGEX "/(RemoteCommand|Nextion|TFTSurenoo|LCDproc|
 file(GLOB PORT_SRCS "port/*.cpp")
 idf_component_register(SRCS ${HOST_SRCS} ${PORT_SRCS}
   INCLUDE_DIRS "port/include" "host"
-  REQUIRES pthread lwip esp_driver_uart esp_timer)
+  REQUIRES pthread lwip esp_driver_uart esp_timer usb)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE HAVE_LOG_H=1 main=mmdvmhost_main)
 target_compile_options(${COMPONENT_LIB} PRIVATE -w -fpermissive)

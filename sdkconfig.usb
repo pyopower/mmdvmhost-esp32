@@ -1,0 +1,3 @@
+# Modem MMDVM por USB, tambien detras de un concentrador con alimentacion. Se suma a sdkconfig.defaults.
+CONFIG_MMDVM_USB_MODEM=y
+CONFIG_USB_HOST_HUBS_SUPPORTED=y

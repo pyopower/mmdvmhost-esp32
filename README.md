@@ -111,7 +111,19 @@ No abras la placa a internet: está pensada para tu red de casa.
 
 Con módem, cada red de Ajustes tiene la casilla «Conectar al arrancar» (marcada de fábrica solo en las DMR). En P25 puede haber dos a la vez; en NXDN, YSF, D-Star y M17, una por modo. Caben cuatro redes fijas, además de la elegida en la web; en DMR hace falta además elegir «En el walkie».
 
-### Conexión
+El módem se puede conectar por los pines o por USB.
+
+### Por USB
+
+> Experimental. El firmware publicado no lo trae: se compila con `./compilar.sh usb` (o `./compilar.sh r8 usb`), y entonces no se actualiza solo.
+
+Vale para módems con USB propio (CDC-ACM) o con conversor CH340, CP210x o FTDI. En **Ajustes, Módem de radio**, marca «El módem va por USB».
+
+- El módem necesita **5 V en el USB**. Muchas placas no los sacan por su conector cuando hacen de host: usa un cable o concentrador OTG con alimentación propia.
+- En una placa con **dos USB**, el módem va en el nativo (suele poner «USB» u «OTG»). El otro («UART» o «COM») sirve para grabar, ver la consola y configurar por cable.
+- En una placa con un solo USB, ese puerto deja de servir de consola y de configuración por cable. Para grabarla, enchúfala al ordenador manteniendo BOOT pulsado. Para volver a los pines, desmarca la casilla en la web.
+
+### Por los pines
 
 Son tres cables de señal y la alimentación. TX va siempre con RX, cruzados:
 

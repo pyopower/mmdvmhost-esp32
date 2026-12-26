@@ -1,0 +1,8 @@
+menu "MMDVMHost"
+	config MMDVM_USB_MODEM
+		bool "Modem MMDVM por USB"
+		default n
+		help
+			La placa puede hacer de host USB para el modem, ademas de usarlo por los pines.
+			Ocupa flash: activarlo solo si hace falta (compilar.sh usb).
+endmenu
