@@ -88,7 +88,7 @@ void webStart() {
 	temperature_sensor_config_t tc = TEMPERATURE_SENSOR_CONFIG_DEFAULT(10, 80); if (temperature_sensor_install(&tc, &s_ts) == ESP_OK) temperature_sensor_enable(s_ts);
 	httpd_handle_t h; httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.stack_size = 6144; c.lru_purge_enable = true; c.max_open_sockets = 7; c.max_uri_handlers = 44; c.core_id = 0; c.send_wait_timeout = 3;
 	s_vm = xSemaphoreCreateMutex(); if (httpd_start(&h, &c) != ESP_OK) return;
-	listenInit(); namesInit(); dapnetInit(); buscaInit(); routes(h);
+	listenInit(); namesInit(); stationNames(nameGet); dapnetInit(); buscaInit(); routes(h);
 	// Aparte: crear el certificado pide mucha mas pila que la del arranque.
 	xTaskCreatePinnedToCore([](void*) { if (httpd_handle_t t = tlsStart()) routes(t); printf("### https: pila libre %u\n", (unsigned)uxTaskGetStackHighWaterMark(nullptr)); vTaskDelete(nullptr); }, "https", 12288, nullptr, 3, nullptr, 0); xTaskCreatePinnedToCore(liveTask, "panel", 6144, nullptr, 3, nullptr, 0);
 }

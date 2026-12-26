@@ -1,12 +1,14 @@
-// Módem MMDVM en una UART del ESP32. El nombre del puerto es "uart1:TX,RX".
+// Módem MMDVM en una UART del ESP32. El nombre del puerto es "uart1:TX,RX", o "usb".
 #include "UARTController.h"
 #include "Log.h"
+#include "USBModem.h"
 #include "driver/uart.h"
 #include <cstdio>
 CUARTController::CUARTController(const std::string& d, unsigned int s, bool r) : m_device(d), m_speed(s), m_assertRTS(r), m_fd(-1) {}
 CUARTController::CUARTController(unsigned int s, bool r) : m_speed(s), m_assertRTS(r), m_fd(-1) {}
 CUARTController::~CUARTController() {}
 bool CUARTController::open() {
+	if (m_device == "usb") return usbModemOpen(m_speed);
 	int port = 1, tx = -1, rx = -1;
 	if (::sscanf(m_device.c_str(), "uart%d:%d,%d", &port, &tx, &rx) != 3) { LogError("Puerto del modem no valido: %s", m_device.c_str()); return false; }
 	uart_config_t c = {}; c.baud_rate = int(m_speed); c.data_bits = UART_DATA_8_BITS; c.parity = UART_PARITY_DISABLE; c.stop_bits = UART_STOP_BITS_1; c.source_clk = UART_SCLK_DEFAULT;
@@ -16,11 +18,12 @@ bool CUARTController::open() {
 }
 // Como en Linux: 0 si aún no hay nada, y si ha empezado una trama espera al resto.
 int CUARTController::read(unsigned char* b, unsigned int n) {
+	if (m_device == "usb") return usbModemRead(b, n);
 	size_t av = 0; uart_get_buffered_data_len(uart_port_t(m_fd), &av);
 	if (av == 0U) return 0;
 	unsigned int got = 0U;
 	while (got < n) { int r = uart_read_bytes(uart_port_t(m_fd), b + got, n - got, pdMS_TO_TICKS(100)); if (r < 0) return -1; if (r == 0) break; got += r; }
 	return int(got);
 }
-int CUARTController::write(const unsigned char* b, unsigned int n) { return uart_write_bytes(uart_port_t(m_fd), b, n); }
-void CUARTController::close() { if (m_fd >= 0) uart_driver_delete(uart_port_t(m_fd)); m_fd = -1; }
+int CUARTController::write(const unsigned char* b, unsigned int n) { return m_device == "usb" ? usbModemWrite(b, n) : uart_write_bytes(uart_port_t(m_fd), b, n); }
+void CUARTController::close() { if (m_device == "usb") return usbModemClose(); if (m_fd >= 0) uart_driver_delete(uart_port_t(m_fd)); m_fd = -1; }

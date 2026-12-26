@@ -107,7 +107,29 @@ No abras la placa a internet: está pensada para tu red de casa.
 
 > Experimental: la unión con las redes está probada con un módem simulado, no con uno real. Si lo pruebas, cuéntalo en Issues.
 
-Son tres cables de señal y la alimentación. TX va siempre con RX, cruzados:
+El módem se puede conectar por los pines o por USB.
+
+### Por USB
+
+> Experimental: compila, pero no está probado con un módem real.
+
+Vale para módems con USB propio (CDC-ACM) o con conversor CH340, CP210x o FTDI. En **Ajustes, Módem de radio**, marca «El módem va por USB».
+
+- El módem necesita **5 V en el USB**. Muchas placas no los sacan por su conector cuando hacen de host: usa un cable o concentrador OTG con alimentación propia.
+- En una placa con **dos USB**, el módem va en el nativo (suele poner «USB» u «OTG»). El otro («UART» o «COM») sirve para grabar, ver la consola y configurar por cable.
+- En una placa con un solo USB, ese puerto deja de servir de consola y de configuración por cable. Para grabarla, enchúfala al ordenador manteniendo BOOT pulsado. Para volver a los pines, desmarca la casilla en la web.
+
+### Conectar al arrancar
+
+Con módem, cada red de Ajustes tiene la casilla «Conectar al arrancar» (marcada de fábrica solo en las DMR). En P25 puede haber dos a la vez; en NXDN, YSF, D-Star y M17, una por modo. Caben cuatro redes fijas, además de la elegida en la web; en DMR hace falta además elegir «En el walkie».
+
+### Pantalla Nextion en el módem
+
+En **Ajustes, Módem de radio**, elige el diseño que lleve la pantalla (ON7LDS, L3 o L3 HS). El firmware del módem tiene que admitir pantalla (`SERIAL_REPEATER`), a 9600 baudios, o 115200 en L3 HS. En DMR, P25 y NXDN la placa pone el indicativo (y en DMR el nombre) preguntando a radioid.net; la primera vez que oye un ID tarda un momento. No hay NextionDriver: el resto de datos que ese programa añade no salen.
+
+### Por los pines
+
+Son tres cables de señal (TX, RX y GND) y la alimentación. TX va siempre con RX, cruzados:
 
 | ESP32-S3 | Módem MMDVM | En un HAT de Raspberry Pi (conector de 40 pines) |
 |---|---|---|
@@ -137,7 +159,7 @@ Cómo funciona:
 - **Con módem dúplex** (casilla «Mi módem es dúplex» en Ajustes, con dos frecuencias distintas), el walkie se programa en modo repetidor: recibe en la frecuencia de transmisión del módem y transmite en la de recepción. Cada red DMR puede ir en el TS1 o en el TS2: dos conversaciones a la vez, y una red sin prefijo en cada slot. Se elige al editar cada red.
 - Si hablan en dos redes a la vez en el mismo slot, se oye una; la que acabas de usar tiene preferencia durante 10 segundos.
 - Las llamadas privadas van a la última red que has usado.
-- **En YSF, D-Star, M17, P25 y NXDN**, el walkie usa el reflector elegido en la radio web. En P25 y NXDN da igual el TG que marque el walkie: siempre sale por el del reflector.
+- **En YSF, D-Star, M17, P25 y NXDN**, el walkie usa el reflector elegido en la radio web. En NXDN da igual el TG que marque el walkie: siempre sale por el del reflector. En P25, con dos redes conectadas, sale por la del TG que marques; si no es de ninguna, por la elegida en la web o la primera de la lista.
 - **Tecla WIRES-X (YSF):** el walkie recibe la lista de reflectores YSF de la placa, puede buscar por nombre, conectar y desconectar, aunque en la web tengas elegido otro modo. Salen primero los que tengas guardados; el walkie solo alcanza los 999 primeros, así que para el resto usa la búsqueda. No es la red WIRES-X de Yaesu, que es cerrada: son los reflectores YSF de siempre.
 - **D-Star:** en el walkie pon `RPT1` = tu indicativo con una **B** en la octava posición, `RPT2` = tu indicativo con una **G** en la octava y `UR` = `CQCQCQ`. Aunque el hotspot sea símplex, el canal debe ir en modo repetidor (DUP) con desplazamiento 0.
 - **Reflectores REF:** tu indicativo tiene que estar registrado en D-Star (dstargateway.org). Los DCS, XLX y XRF no lo piden.
