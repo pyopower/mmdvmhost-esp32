@@ -8,5 +8,8 @@ void logSnapshot(std::string& out);                              // últimas lí
 struct Station { char call[12]; unsigned id, rx, tx; bool duplex, sfr, dstar, dmr, ysf, p25, nxdn, m17; char loc[24]; char fw[160]; };
 Station stationGet();
 void netActivity(const char* mode, unsigned slot, const char* src, const char* dst, const char* ta, bool on);   // escucha sin modem
+// Indicativo y nombre de un ID (lo pone la aplicacion): no espera, devuelve false si aun no lo sabe.
+typedef bool (*StationNames)(const char* id, bool nxdn, std::string& call, std::string& name);
+void stationNames(StationNames f);
 unsigned activityVersion();                                       // cambia con cada novedad
 int mmdvmhost_main(int argc, char** argv);

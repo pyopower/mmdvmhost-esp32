@@ -1,0 +1,2 @@
+# Pantalla Nextion. Se suma a sdkconfig.defaults.
+CONFIG_MMDVM_NEXTION=y

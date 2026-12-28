@@ -32,7 +32,7 @@ static bool onData(const uint8_t* data, size_t len, void*) {
 }
 
 static void onEvent(const cdc_acm_host_dev_event_data_t* e, void*) {
-	if (e->type == CDC_ACM_HOST_DEVICE_DISCONNECTED) { s_gone = true; LogWarning("USB: modem desenchufado"); }
+	if (e->type == CDC_ACM_HOST_DEVICE_DISCONNECTED) { s_gone = true; LogWarning("USB: desenchufado"); }
 }
 
 // Una sola vez: el host USB se queda instalado hasta el reinicio.
@@ -50,7 +50,7 @@ static bool install() {
 	return cdc;
 }
 
-bool usbModemOpen(unsigned int speed) {
+bool usbModemOpen(unsigned int speed, bool screen) {
 	if (!install()) { LogError("USB: no se puede arrancar el host"); return false; }
 
 	cdc_acm_host_device_config_t c = {};
@@ -62,7 +62,7 @@ bool usbModemOpen(unsigned int speed) {
 	// Primero los conversores conocidos; si no, cualquier equipo con un puerto CDC.
 	bool cdcOnly = false;
 	if (ch34x_vcp_open(CH34X_PID_AUTO, 0, &c, &s_dev) != ESP_OK && cp210x_vcp_open(CP210X_PID_AUTO, 0, &c, &s_dev) != ESP_OK && ftdi_vcp_open(FTDI_PID_AUTO, 0, &c, &s_dev) != ESP_OK) {
-		if (cdc_acm_host_open(CDC_HOST_ANY_VID, CDC_HOST_ANY_PID, 0, &c, &s_dev) != ESP_OK) { s_dev = nullptr; LogError("USB: no se encuentra ningun modem"); return false; }
+		if (cdc_acm_host_open(CDC_HOST_ANY_VID, CDC_HOST_ANY_PID, 0, &c, &s_dev) != ESP_OK) { s_dev = nullptr; if (!screen) LogError("USB: no se encuentra ningun modem"); return false; }
 		cdcOnly = true;
 	}
 
@@ -72,7 +72,7 @@ bool usbModemOpen(unsigned int speed) {
 	esp_err_t l = cdc_acm_host_set_control_line_state(s_dev, true, true);
 	if (!cdcOnly && (e != ESP_OK || l != ESP_OK)) { LogError("USB: no se puede configurar el puerto serie"); usbModemClose(); return false; }
 
-	LogMessage("USB: modem abierto");
+	LogMessage(screen ? "USB: pantalla abierta" : "USB: modem abierto");
 	return true;
 }
 

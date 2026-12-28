@@ -17,5 +17,6 @@ instalador/i18n.js
 instalador/version.txt
 instalador/*.bin
 build-r8/
+build-*/
 build-usb/
 build-r8-usb/

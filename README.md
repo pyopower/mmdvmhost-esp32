@@ -167,6 +167,18 @@ Cómo funciona:
 - De fábrica **solo entra tu propio indicativo o DMR ID**. Se puede abrir a otros en el mismo apartado.
 - Lo que dices desde el navegador va a la red, no a la radio.
 
+### Pantalla Nextion
+
+En **Ajustes, Módem de radio**, elige el diseño que lleve la pantalla (ON7LDS, L3 o L3 HS). La pantalla va a 9600 baudios, o 115200 en L3 HS, y se puede conectar de tres formas:
+
+- **Puerto de pantalla del módem.** El firmware del módem tiene que admitir pantalla (`SERIAL_REPEATER`).
+- **Pines de la placa**, por defecto TX 17 (al RX de la pantalla) y RX 18 (a su TX), más 5 V y GND. Vale con el módem por los pines o por USB.
+- **USB de la placa**, con un adaptador CH340, CP210x, FTDI o CDC. Solo con el módem por los pines, y con un firmware compilado con `usb`.
+
+En DMR, P25 y NXDN la placa pone el indicativo (y en DMR el nombre) preguntando a radioid.net; la primera vez que oye un ID tarda un momento. No hay NextionDriver: el resto de datos que ese programa añade no salen.
+
+El firmware con Nextion se compila con `nextion` (ver Compilar).
+
 ## Compilar
 
 Solo hace falta Docker:
@@ -175,6 +187,8 @@ Solo hace falta Docker:
 ./compilar.sh       # Super Mini y demás placas R2
 ./compilar.sh r8    # placas R8
 ```
+
+Detrás se añade lo que se quiera incluir: `usb` (módem por USB) y `nextion` (pantalla Nextion). Por ejemplo, `./compilar.sh r8 usb nextion`.
 
 La parte de voz del navegador ya viene compilada. Para rehacerla, y para comprimir las páginas de `web/` si las cambias: `web/compilar.sh`.
 
